@@ -1,0 +1,24 @@
+# 파이썬
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# 가상환경
+.venv/
+venv/
+env/
+
+# 쓰이지 않는 옛 임베딩·인덱스 (디스크에는 남겨 두고 git 에는 넣지 않는다)
+embeddings/archive/
+
+# OS · 편집기
+.DS_Store
+.vscode/
+.idea/
+
+# 비밀값 — config.yaml 은 추적하지만 키는 비워 두고 환경변수로 넣는다
+.env
+*.key
+secrets.toml
+.streamlit/secrets.toml

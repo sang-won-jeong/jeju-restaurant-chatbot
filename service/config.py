@@ -1,0 +1,62 @@
+"""공통 설정과 LLM 호출 래퍼.
+
+구 SDK(google-generativeai)는 지원이 끝나 google-genai 로 옮겼다.
+호출 형태가 달라지므로 generate() 하나로 감싸서 나머지 파일이 SDK를 몰라도 되게 한다.
+"""
+import os
+
+import pandas as pd
+import torch
+import yaml
+from google import genai
+from transformers import AutoModel, AutoTokenizer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+with open(os.path.join(ROOT, "config.yaml"), encoding="utf-8") as f:
+    config = yaml.safe_load(f)
+
+# API 키는 환경변수에서 읽는다.
+# config.yaml 은 .gitignore 에 없어서 키를 적어두면 코드와 함께 그대로 제출된다.
+GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+if not GOOGLE_API_KEY:
+    _from_yaml = (config.get("google_api") or {}).get("api_key", "")
+    if _from_yaml and _from_yaml != "-":
+        GOOGLE_API_KEY = _from_yaml
+
+model_name = config["model"]["name"]
+embedding_model_name = config["model"]["embedding_model_name"]
+
+_client = genai.Client(api_key=GOOGLE_API_KEY) if GOOGLE_API_KEY else None
+
+
+def llm_available() -> bool:
+    return _client is not None
+
+
+def generate(prompt: str) -> str:
+    """LLM 한 번 호출하고 본문만 돌려준다.
+
+    구 코드처럼 candidates[0].content.parts[0].text 를 직접 파고들지 않는다.
+    응답이 비거나 차단되면 거기서 IndexError 가 났는데, 그 경우 빈 문자열을 돌려준다.
+    """
+    if _client is None:
+        raise RuntimeError(
+            "GOOGLE_API_KEY 환경변수가 없습니다. "
+            "https://aistudio.google.com/apikey 에서 발급받아 아래처럼 설정하세요.\n"
+            '  export GOOGLE_API_KEY="..."'
+        )
+    resp = _client.models.generate_content(model=model_name, contents=prompt)
+    return (getattr(resp, "text", None) or "").strip()
+
+
+device = config["device"] if torch.cuda.is_available() else "cpu"
+tokenizer = AutoTokenizer.from_pretrained(embedding_model_name)
+embedding_model = AutoModel.from_pretrained(embedding_model_name).to(device)
+
+mapbox_key = config["mapbox"]["mapbox_token"]
+
+# 임베딩 행 번호와 1:1로 맞추기 위해 인덱스를 0..N-1 로 고정한다.
+# 이 전제가 깨지면 엉뚱한 식당이 검색되는데 조용히 틀리므로 여기서 못박아 둔다.
+df = pd.read_csv(os.path.join(ROOT, config["data"]["restaurant_data_csv"])).reset_index(drop=True)
+text2_df = pd.read_csv(os.path.join(ROOT, config["data"]["restaurant_info_data_csv"])).reset_index(drop=True)

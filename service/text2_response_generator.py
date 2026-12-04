@@ -1,0 +1,109 @@
+"""추천형 경로: 리뷰 속성 요약(text2) 임베딩 검색 → LLM 추천."""
+import os
+import re
+
+import faiss
+import numpy as np
+
+from service.config import config, generate
+from service.faiss_utils import embed_text
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_EMB_CACHE = None
+MAX_HISTORY = 6          # 대화 기록은 최근 3턴(질문+응답)만 넣는다
+
+
+def _embeddings() -> np.ndarray:
+    """정규화된 임베딩을 한 번만 읽어 둔다.
+
+    원본은 요청마다 .npy 를 다시 읽고 인덱스를 새로 만들었다. 21MB를 매번 읽는 셈이라 느리다.
+    """
+    global _EMB_CACHE
+    if _EMB_CACHE is None:
+        emb = np.load(os.path.join(ROOT, config["faiss"]["text2_embeddings"])).astype("float32")
+        faiss.normalize_L2(emb)
+        _EMB_CACHE = emb
+    return _EMB_CACHE
+
+
+def _history() -> list:
+    """대화 기록은 사용자별로 따로 둔다.
+
+    원본은 모듈 전역 리스트에 쌓았다. Streamlit 은 한 프로세스를 모든 접속자가 공유하므로
+    다른 사람의 대화가 내 프롬프트에 섞여 들어가고, 기록이 무한히 늘어난다.
+    """
+    try:
+        import streamlit as st
+        return st.session_state.setdefault("multi_turn_context", [])
+    except Exception:
+        global _FALLBACK_HISTORY
+        try:
+            return _FALLBACK_HISTORY
+        except NameError:
+            _FALLBACK_HISTORY = []
+            return _FALLBACK_HISTORY
+
+
+def clean_text(text: str) -> str:
+    text = re.sub(r"~~(.*?)~~", r"\1", text)
+    text = re.sub(r"~(.*?)~", r"\1", text)
+    text = re.sub(r'\*\*"(.*?)"\*\*', r'<b>"\1"</b>', text)
+    text = re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", text)
+    return text
+
+
+def text2faiss(user_input, df, top_k=15):
+    """고정질문으로 걸러진 df 안에서 질의와 가까운 식당 상위 top_k 개.
+
+    df 의 인덱스 라벨을 임베딩 행 번호로 쓰므로, 원본 데이터가 0..N-1 인덱스여야 한다
+    (service/config.py 에서 reset_index 로 보장).
+    """
+    emb = _embeddings()
+    rows = np.asarray(df.index.tolist(), dtype=int)
+    if len(rows) == 0:
+        return df.head(0)
+    if rows.max() >= len(emb):
+        raise IndexError("데이터 인덱스가 임베딩 행 수를 넘습니다. reset_index 여부를 확인하세요.")
+
+    sub = np.ascontiguousarray(emb[rows])
+    index = faiss.IndexFlatIP(sub.shape[1])      # 정규화돼 있으므로 내적 = 코사인
+    index.add(sub)
+
+    q = embed_text(user_input).reshape(1, -1).astype("float32")
+    _, idx = index.search(q, min(top_k, len(rows)))
+    return df.iloc[idx[0]]
+
+
+def recommend_restaurant_from_subset(user_input, top_15_restaurants):
+    """상위 후보를 LLM 에 넣어 3곳을 고르게 한다."""
+    if len(top_15_restaurants) == 0:
+        return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
+
+    all_descriptions = "\n\n".join(
+        f"{r['restaurant_name']} / {r['text2']} (영업 시간: {r['business_hours']})"
+        for _, r in top_15_restaurants.iterrows()
+    )
+    history = _history()
+    conversation_history = "\n".join(history[-MAX_HISTORY:])
+
+    messages = (
+        f"{conversation_history}\n"
+        "너는 사용자의 상황에 맞는 제주도 맛집을 추천하는 챗봇이야. "
+        f"{all_descriptions}\n"
+        f"위는 각 식당의 이름과 정보야. 사용자가 '{user_input}'이라고 요청했을 때, "
+        "이 목록에 있는 식당만 검토해서 추천할 식당 3곳을 골라줘. "
+        "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘."
+    )
+
+    try:
+        response = generate(messages)
+        if not response:
+            return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
+        response = clean_text(response)
+        history.append(f"질문: {user_input}")
+        history.append(f"응답: {response}")
+        del history[:-MAX_HISTORY]           # 기록이 무한히 늘지 않게 자른다
+        return response
+    except Exception as e:
+        print(f"[recommend] {type(e).__name__}: {e}")
+        return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"

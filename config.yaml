@@ -1,0 +1,32 @@
+# Configuration settings for the application
+
+google_api:
+  # 키는 여기 적지 말 것. 이 파일은 .gitignore 에 없어서 코드와 함께 제출된다.
+  # 환경변수로 넣는다:  export GOOGLE_API_KEY="..."
+  api_key: ""
+
+device: "cuda" # or "cpu", depending on your setup
+
+data:
+  # Paths to your data files
+  categorized_data: "data/categorized_restaurants.csv"
+  restaurant_data_csv: "data/modified_shinhancard_data_with_text.csv"
+  restaurant_info_data_csv: "data/crawled_kakao_restaurant_with_address_map_text2.csv"
+
+faiss:
+  # text2 와 같은 방식(어텐션 마스크 + L2 정규화)으로 다시 만든 것.
+  # 질의 임베딩도 같은 방식이라 양쪽이 맞아야 검색이 제대로 된다.
+  embeddings_path: "embeddings/text1_masked_mean_normalized.npy"
+  # 기존(패딩 포함 평균): embeddings/archive/modified_updated_text1_restaurant_embeddings.npy
+  faiss_index: "embeddings/archive/modified_updated_text1_restaurant_faiss.index"
+  text2_faiss_index: "embeddings/archive/updated_text2_kakao_restaurant_faiss.index"
+  # 어텐션 마스크를 적용해 다시 만든 임베딩. 기존 것보다 nDCG@5 가 0.399 → 0.467 (eval/results/RESULTS.md)
+  text2_embeddings: "embeddings/text2_masked_mean_normalized.npy"
+  # 기존(패딩 포함 평균): embeddings/archive/updated_text2_kakao_restaurant_embeddings.npy
+
+model:
+  name: "gemini-3.8-flash"   # 1.5-flash 는 2025-09 은퇴. AI Studio에서 사용 가능 모델 확인 후 조정
+  embedding_model_name: "jhgan/ko-sroberta-multitask" # Example embedding model
+
+mapbox:
+  mapbox_token: "pk.eyJ1IjoiZ2luYTI2MSIsImEiOiJjbTJmMnoydmswNG5qMmlwem5sZm42ZzZuIn0.TwUXGBwG-eBZUKeqDd0oEA"
