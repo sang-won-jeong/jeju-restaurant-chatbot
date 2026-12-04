@@ -212,3 +212,22 @@ README 가 레포를 "KAIT 주최 · 2024 빅콘테스트 출품작" 으로 소�
 
 `service/filter_fixed_inputs.py:3` 의 `bigcontest_genAI` 주석도 고쳤다.
 코드·설정·문서에서 빅콘 표기는 전수 확인 결과 0건.
+
+## 17. git 새로 시작 (2026-12-04)
+
+기존 `.git` 은 `--depth 1` 얕은 클론이라 커밋이 1개뿐이었다(원본 레포의 머지 커밋).
+지우고 `git init` 으로 다시 시작했다. 원본은 GitHub 에 그대로 있으므로 잃은 이력은 없다.
+
+`.gitignore` 를 다시 썼다. 새 레포에 들어가는 것은 **64개 파일 · 114MB**.
+
+| 제외 | 용량 | 이유 |
+|---|---|---|
+| `.venv/` | 1.5GB | 환경은 `requirements.txt` 로 다시 만든다 |
+| `embeddings/archive/` | 309MB | 어디서도 읽지 않는 옛 파일 14개. 디스크에는 남겨 둠 |
+
+`config.yaml` 은 추적하지만 `api_key` 는 빈 값이다. 커밋 전에 키 패턴을 전수 검색해
+레포 전체에 하나도 없는 것을 확인했다.
+
+`.devcontainer/devcontainer.json` 의 Python 3.11 → 3.13 (README 와 맞춤).
+
+원격은 연결하지 않았다. GitHub 레포를 만든 뒤 `git remote add origin <주소>` 로 연결하면 된다.
