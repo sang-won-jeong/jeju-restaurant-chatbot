@@ -1,8 +1,15 @@
+"""신한카드 데이터에 address_map · 목적 칼럼 추가.
+
+고정질문(방문 지역 · 방문 목적) 필터링에 쓰인다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 # 신한카드 데이터에서 스트림릿 기준으로 "address_map" 칼럼 생성 코드
 import pandas as pd
 import numpy as np
 
-df= pd.read_csv('/root/BigCon_genAI/data/shinhancard_data_with_text.csv')
+df= pd.read_csv('data/shinhancard_data_with_text.csv')
 
 
 dining_types = [

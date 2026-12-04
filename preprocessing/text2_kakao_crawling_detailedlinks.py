@@ -1,3 +1,10 @@
+"""카카오맵 상세보기 링크 수집.
+
+신한카드 가맹점명으로 검색해 각 식당의 상세 페이지 링크를 모은다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import time
 import pandas as pd
 from selenium import webdriver
@@ -7,7 +14,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from bs4 import BeautifulSoup
 
 # CSV 파일에서 데이터 로드
-df_restaurants = pd.read_csv('/JEJU_MCT_DATA_v2_unique.csv', encoding='cp949')
+df_restaurants = pd.read_csv('data/JEJU_MCT_DATA_v2_unique.csv', encoding='cp949')
 
 # MCT_NM 열에서 식당 이름을 리스트로 추출 (1~2313개의 식당)
 restaurant_list = df_restaurants['MCT_NM'].tolist()

@@ -1,3 +1,10 @@
+"""주소에서 address_map 추출.
+
+주소 앞 세 단어(시 · 군 · 읍면동)를 떼어 지역 필터용 칼럼을 만든다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import pandas as pd
 
 # 'address_2'에서 첫 세 단어를 추출하는 함수 정의

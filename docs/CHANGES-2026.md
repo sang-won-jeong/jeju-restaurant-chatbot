@@ -231,3 +231,24 @@ README 가 레포를 "KAIT 주최 · 2024 빅콘테스트 출품작" 으로 소�
 `.devcontainer/devcontainer.json` 의 Python 3.11 → 3.13 (README 와 맞춤).
 
 원격은 연결하지 않았다. GitHub 레포를 만든 뒤 `git remote add origin <주소>` 로 연결하면 된다.
+
+## 18. preprocessing 정리 (2026-12-04)
+
+원작자 PC · Colab 의 절대 경로가 9곳 남아 있었다. 레포 기준으로 바꿨다.
+
+| 전 | 후 |
+|---|---|
+| `/Users/BigCon/data/` · `/root/BigCon_genAI/data/` · `/Users/minseo/BigCon/...` | `data/` |
+| `/content/` (Colab) | `embeddings/` |
+| `/JEJU_MCT_DATA_v2_unique.csv` | `data/JEJU_MCT_DATA_v2_unique.csv` |
+
+**키를 소스에 적으라는 안내 2곳을 고쳤다.**
+`"실제 API 키를 입력하세요"` · `api_key = 'your_openai_api_key_here'` →
+`os.environ.get("OPENAI_API_KEY", "")`. 그대로 따라하면 키가 코드와 함께 제출된다.
+
+12개 파일 전부에 한 줄 설명 + "실행을 마친 코드" 표시를 docstring 으로 넣었다.
+`preprocessing/README.md` 를 새로 썼다 — 실행했던 순서(text1 3단계 / text2 9단계),
+재실행하지 않는 이유(크롤링은 결과가 달라지고 OpenAI 비용이 든다),
+임베딩만 다시 만드는 방법(`eval/build_embeddings.py`).
+
+문법 확인 12/12 통과.

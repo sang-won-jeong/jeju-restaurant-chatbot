@@ -1,3 +1,10 @@
+"""카카오맵 식당 정보 · 리뷰 수집.
+
+상세 페이지에서 시설 정보 · 메뉴 · 평점 · 리뷰를 긁어온다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import time
 import pandas as pd
 from selenium import webdriver

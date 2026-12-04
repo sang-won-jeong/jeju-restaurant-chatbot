@@ -1,3 +1,10 @@
+"""카카오맵 이름 · 주소 보강 수집.
+
+앞 단계에서 빠진 이름과 주소를 다시 수집한다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import time
 import pandas as pd
 from selenium import webdriver

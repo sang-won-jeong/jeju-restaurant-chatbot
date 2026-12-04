@@ -1,3 +1,10 @@
+"""신한카드 text 칼럼 임베딩 생성.
+
+ko-sroberta-multitask 로 문장 임베딩을 만들어 저장한다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import faiss
 import numpy as np
 import pandas as pd
@@ -33,7 +40,7 @@ def build_faiss_index(restaurant_descriptions):
 
 
 # CSV 파일 로드 및 인덱스 생성
-file_path = "/root/BigCon_genAI/data/modified_shinhancard_data_with_text.csv"  # Google Colab에 업로드한 경로
+file_path = "data/modified_shinhancard_data_with_text.csv"  # Google Colab에 업로드한 경로
 restaurant_data = pd.read_csv(file_path, usecols=['가맹점명', 'text'])
 print(restaurant_data.head())
 

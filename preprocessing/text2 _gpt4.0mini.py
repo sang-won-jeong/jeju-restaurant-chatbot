@@ -1,8 +1,16 @@
+"""리뷰에서 속성 15개 추출.
+
+분위기 · 음식 맛 · 가격 대비 만족도 등을 뽑아 keyword 칼럼에 넣는다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
+import os
 import pandas as pd
 from openai import OpenAI
 
-# OpenAI API 키 설정 (실제 API 키를 입력하세요)
-api_key = ''
+# 키는 환경변수로 넣는다. 소스에 적으면 코드와 함께 제출된다.
+api_key = os.environ.get("OPENAI_API_KEY", "")
 client = OpenAI(api_key=api_key)
 
 def extract_keywords_and_summary(restaurant_name, review_content):
@@ -44,7 +52,7 @@ def extract_keywords_and_summary(restaurant_name, review_content):
 
 # 리뷰 데이터 불러오기
 # 예를 들어, 파일로부터 리뷰 데이터를 불러오는 경우
-reviews_data = pd.read_csv('/Users/BigCon/data/restaurant_info_data_final.csv').reset_index()
+reviews_data = pd.read_csv('data/restaurant_info_data_final.csv').reset_index()
 reviews_data.drop(['index', 'Unnamed: 0'], axis=1, inplace=True)
 for idx, review in enumerate(reviews_data['all_reviews']):
     if idx % 100 == 0:
@@ -71,7 +79,7 @@ def summarize_restaurant_data(row):
     
     return basic_info
 
-csv_file_path = '/Users/BigCon/data/restaurant_info_data_with_keyword.csv'
+csv_file_path = 'data/restaurant_info_data_with_keyword.csv'
 df = pd.read_csv(csv_file_path)
 
 # 각 레스토랑에 대해 요약과 키워드를 추출하고 파일에 저장

@@ -1,3 +1,10 @@
+"""카카오맵 text2 칼럼 임베딩 생성.
+
+ko-sroberta-multitask 로 문장 임베딩을 만들어 저장한다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import faiss
 import numpy as np
 import pandas as pd
@@ -41,7 +48,7 @@ print(restaurant_data.head())
 faiss_index, embeddings = build_faiss_index(restaurant_data['text2'].fillna("정보 없음").tolist())
 
 # FAISS 인덱스 저장
-faiss.write_index(faiss_index, '/content/restaurant_faiss.index')
-np.save('/content/restaurant_embeddings.npy', embeddings)
+faiss.write_index(faiss_index, 'embeddings/restaurant_faiss.index')
+np.save('embeddings/restaurant_embeddings.npy', embeddings)
 
 print("FAISS 인덱스가 성공적으로 생성 및 저장되었습니다.")

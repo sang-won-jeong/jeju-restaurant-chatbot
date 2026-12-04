@@ -1,3 +1,11 @@
+"""업종을 방문 목적으로 분류.
+
+category 를 식사 / 카페·디저트 / 기타 로 나눈 변환표를 만든다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
+import os
 import pandas as pd
 import openai
 
@@ -16,7 +24,7 @@ with open('unique_categories.txt', 'w') as f:
 print("Unique categories have been saved to 'unique_categories.txt'")
 
 # 2. Initialize OpenAI client with the API key
-api_key = 'your_openai_api_key_here'  # Replace with your actual API key
+api_key = os.environ.get("OPENAI_API_KEY", "")  # 소스에 적지 않는다
 client = openai.Client(api_key=api_key)
 
 # Read unique categories from the .txt file

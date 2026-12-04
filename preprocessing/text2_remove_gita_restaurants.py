@@ -1,3 +1,10 @@
+"""'기타' 업종 식당 제거.
+
+방문 목적에 해당하지 않는 업종을 데이터에서 걸러낸다.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import pandas as pd
 import re
 

@@ -1,7 +1,14 @@
+"""신한카드 원본 데이터 정제.
+
+중복 제거, 컬럼명 한글화, 행을 설명하는 text 칼럼 생성.
+
+실행을 마친 코드다 — 결과물이 data/ 와 embeddings/ 에 있으므로 다시 돌리지 않는다.
+자세한 설명은 preprocessing/README.md 참고.
+"""
 import pandas as pd
 
 # 1. 신한카드 데이터 불러오기 및 중복 제거
-original_shinhan_data = pd.read_csv('/Users/BigCon/data/신한카드데이터_컬럼변경.csv').drop(columns=['Unnamed: 0'], errors='ignore')
+original_shinhan_data = pd.read_csv('data/신한카드데이터_컬럼변경.csv').drop(columns=['Unnamed: 0'], errors='ignore')
 
 # 데이터를 역순으로 정렬하고 중복된 가맹점명과 주소를 제거
 final_shinhan_data = original_shinhan_data.iloc[::-1].reset_index(drop=True).drop_duplicates(subset=['가맹점명', '주소'])
