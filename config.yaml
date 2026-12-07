@@ -25,7 +25,10 @@ faiss:
   # 기존(패딩 포함 평균): embeddings/archive/updated_text2_kakao_restaurant_embeddings.npy
 
 model:
-  name: "gemini-3.8-flash"   # 1.5-flash 는 2025-09 은퇴. AI Studio에서 사용 가능 모델 확인 후 조정
+  # 2026-12-07 기준 flash 계열 전반이 503(혼잡)을 자주 낸다. 3.8 / 3.7 은 전부 실패했고
+  # 3.5 는 응답하다 말다 한다. 데모 전에 아래 후보를 한 번씩 돌려보고 되는 것으로 바꾼다.
+  name: "gemini-3.5-flash"
+  # 혼잡하면 후보: gemini-3.6-flash · gemini-3.7-flash · gemini-3.8-flash
   embedding_model_name: "jhgan/ko-sroberta-multitask" # Example embedding model
 
 mapbox:
