@@ -1,0 +1,158 @@
+"""카드 결제 데이터(신한카드)를 추천형 경로에 붙인다.
+
+추천형 경로는 카카오 리뷰(text2)만으로 후보를 고른다. 그런데 첫 화면에서 고르는
+요일·시간대는 리뷰에 거의 나오지 않는 말이라 검색에 사실상 반영되지 않았다.
+신한카드 데이터에는 가게별 요일·시간대 결제 비중이 있으므로 이것으로
+
+  1) 고른 요일·시간대에 결제가 한 건도 없는 가게(대부분 영업하지 않는 시간)를 후보에서 빼고
+  2) 리뷰 유사도가 비슷하면 그 시간대에 실제로 손님이 많은 가게를 앞으로 올리고
+  3) 추천 이유에 카드 통계(시간대·요일 결제 비중, 주 고객층)를 근거로 덧붙인다.
+
+config.yaml 의 card_stats.enabled 를 false 로 두면 이 모듈은 아무것도 하지 않는다
+(원래 동작과 같다).
+"""
+import re
+
+import pandas as pd
+
+from service.config import config, df as card_df, text2_df
+
+# 첫 화면 선택값 → 신한카드 컬럼
+SLOT_COL = {
+    "아침": "5시11시이용건수비중",
+    "점심": "12시13시이용건수비중",
+    "오후": "14시17시이용건수비중",
+    "저녁": "18시22시이용건수비중",
+    "밤": "23시4시이용건수비중",
+}
+SLOT_LABEL = {"아침": "아침(5~11시)", "점심": "점심(12~13시)", "오후": "오후(14~17시)",
+              "저녁": "저녁(18~22시)", "밤": "밤(23~4시)"}
+WEEKDAY_COL = {d: f"{d}이용건수비중" for d in
+               ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]}
+AGE_COL = {"20대 이하": "20대이하고객수비중", "30대": "30대고객수비중", "40대": "40대고객수비중",
+           "50대": "50대고객수비중", "60대 이상": "60대이상고객수비중"}
+
+_STATS = None
+
+
+def _settings() -> dict:
+    return config.get("card_stats") or {}
+
+
+def enabled() -> bool:
+    return bool(_settings().get("enabled", False))
+
+
+def _norm_name(x) -> str:
+    return re.sub(r"\s+", "", str(x))
+
+
+def _norm_addr(a):
+    """'제주 제주시 노형동 668번지 1층' → ('노형동', '668')"""
+    a = re.sub(r"^\s*(제주특별자치도|제주도|제주)\s+", "", str(a).replace("\n", " "))
+    lot = re.search(r"(\d+(?:-\d+)?)번지", a)
+    dongs = [t for t in a.split() if re.search(r"(동|리|읍|면)$", t)]
+    return (dongs[-1] if dongs else None, lot.group(1) if lot else None)
+
+
+def stats() -> pd.DataFrame:
+    """카카오 식당(text2_df) 행마다 짝이 되는 신한카드 통계. 인덱스 = text2_df 인덱스.
+
+    카카오 데이터는 신한카드 가맹점명으로 크롤링한 것이라 이름이 그대로 맞는다.
+    이름이 같은 가게(지점)가 여럿이면 주소의 동·번지로 고르고, 그래도 하나로
+    정해지지 않으면 통계를 붙이지 않는다(틀린 통계를 붙이는 것보다 낫다).
+    """
+    global _STATS
+    if _STATS is not None:
+        return _STATS
+
+    cols = list(SLOT_COL.values()) + list(WEEKDAY_COL.values()) + list(AGE_COL.values()) + ["현지인이용비중"]
+    card = card_df[["가맹점명", "지역"] + cols].copy()
+    card["_name"] = card["가맹점명"].map(_norm_name)
+    card["_addr"] = card["지역"].map(_norm_addr)
+    groups = card.groupby("_name").groups
+
+    picked = {}
+    for i, row in text2_df.iterrows():
+        cands = list(groups.get(_norm_name(row["restaurant_name"]), []))
+        if len(cands) == 1:
+            picked[i] = cands[0]
+            continue
+        if not cands:
+            continue
+        addr = _norm_addr(row.get("address_2", ""))
+        same = [j for j in cands if card.at[j, "_addr"] == addr]
+        if len(same) != 1:
+            same = [j for j in cands if card.at[j, "_addr"][0] == addr[0]]
+        if len(same) == 1:
+            picked[i] = same[0]
+
+    out = card.loc[list(picked.values()), cols].copy()
+    out.index = list(picked.keys())
+    _STATS = out
+    print(f"[card_stats] 카카오 {len(text2_df)}곳 중 {len(out)}곳에 카드 통계 연결")
+    return out
+
+
+def drop_closed(candidates: pd.DataFrame, weekday: str, time_slot: str) -> pd.DataFrame:
+    """고른 요일·시간대에 카드 결제가 0인 가게를 뺀다. 통계가 없는 가게는 그대로 둔다.
+
+    다 빠지면 빈 결과를 돌려준다. 그 시간에 영업하지 않는 가게를 추천하는 것보다
+    "그 시간대에 영업하는 곳이 없다"고 알려주는 편이 맞다(main.py 가 안내 문구를 띄운다).
+    """
+    if not enabled() or len(candidates) == 0:
+        return candidates
+    st_ = stats().reindex(candidates.index)
+    closed = pd.Series(False, index=candidates.index)
+    for col in [SLOT_COL.get(time_slot), WEEKDAY_COL.get(weekday)]:
+        if col:
+            closed |= st_[col].fillna(1) == 0       # 통계 없음(NaN) = 빼지 않음
+    kept = candidates[~closed]
+    print(f"[card_stats] 결제 0인 요일·시간대로 {int(closed.sum())}곳 제외 → {len(kept)}곳")
+    return kept
+
+
+def rerank(scored: pd.DataFrame, weekday: str, time_slot: str, top_k: int = 15) -> pd.DataFrame:
+    """리뷰 유사도(_sim)에 '그 시간대에 손님이 많은 정도'를 조금 더해 다시 줄 세운다.
+
+    점수 = 유사도 + w × (선택 시간대 결제 비중 + (선택 요일 결제 비중 × 7 − 1))
+      - 시간대 비중: 0~1 (그 가게 결제 중 그 시간대 몫)
+      - 요일 비중 × 7 − 1: 평소 대비 그 요일에 얼마나 더 붐비는지 (평균 요일이면 0)
+    w 는 config 의 card_stats.weight (기본 0.1). 유사도가 주이고, 비슷할 때만 순서가 바뀌는 크기다.
+    """
+    if not enabled() or len(scored) == 0 or (not time_slot and not weekday):
+        return scored.head(top_k)
+    w = float(_settings().get("weight", 0.1))
+    st_ = stats().reindex(scored.index)
+    bonus = pd.Series(0.0, index=scored.index)
+    if SLOT_COL.get(time_slot):
+        bonus += st_[SLOT_COL[time_slot]].fillna(0)
+    if WEEKDAY_COL.get(weekday):
+        bonus += (st_[WEEKDAY_COL[weekday]] * 7 - 1).clip(-1, 1).fillna(0)
+    out = scored.assign(_card_bonus=bonus, _score=scored["_sim"] + w * bonus)
+    return out.sort_values("_score", ascending=False).head(top_k)
+
+
+def describe(index, weekday: str, time_slot: str) -> str:
+    """추천 이유에 붙일 한 줄. 통계가 없으면 빈 문자열."""
+    if not enabled():
+        return ""
+    st_ = stats()
+    if index not in st_.index:
+        return ""
+    r = st_.loc[index]
+    parts = []
+    if SLOT_COL.get(time_slot):
+        parts.append(f"{SLOT_LABEL[time_slot]} 결제 비중 {r[SLOT_COL[time_slot]]:.0%}")
+    if WEEKDAY_COL.get(weekday):
+        parts.append(f"{weekday} 결제 비중 {r[WEEKDAY_COL[weekday]]:.0%}")
+    age, share = max(((a, r[c]) for a, c in AGE_COL.items()), key=lambda t: t[1])
+    parts.append(f"주 고객층 {age}({share:.0%})")
+    return ", ".join(parts)
+
+
+def closed_message(weekday: str, time_slot: str) -> str:
+    """고른 요일·시간대에 영업하는 후보가 하나도 없을 때 보여줄 안내."""
+    when = " ".join(x for x in [weekday, SLOT_LABEL.get(time_slot, "")] if x)
+    return (f"선택하신 {when}에 영업이 확인된 식당이 이 조건에서는 없어요. "
+            "방문 요일·시간대나 지역을 바꿔서 다시 물어봐 주세요.")
