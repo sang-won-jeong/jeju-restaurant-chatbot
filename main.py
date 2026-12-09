@@ -1,5 +1,6 @@
 import streamlit as st
 import time
+import datetime
 import re
 import streamlit.components.v1 as components
 import folium
@@ -451,7 +452,9 @@ if st.session_state.page == 'main':
         # 선택한 옵션은 selected_date, 이를 요일로 변환해 selected_weekday에 저장
         if date_option == "날짜 선택":
             weekdays = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일']
-            selected_date = st.date_input("방문 날짜", label_visibility="collapsed")
+            # 방문 예정일이므로 지난 날짜는 고를 수 없게 한다
+            selected_date = st.date_input("방문 날짜", min_value=datetime.date.today(),
+                                          label_visibility="collapsed")
             st.session_state.selected_date = selected_date
             selected_weekday = weekdays[selected_date.weekday()]
         # 선택안함 시 빈칸으로 저장
@@ -925,7 +928,7 @@ elif st.session_state.page == 'next_page':
                 st.caption(f"⏱ 응답 시간 {message['elapsed']:.1f}초")
 
  
-    if prompt := st.chat_input():
+    if prompt := st.chat_input("오늘의 기분이나 상황을 입력해주세요"):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user", avatar=user_avatar):
             st.write(prompt)

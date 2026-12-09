@@ -74,15 +74,11 @@ def filter_fixed_datetime_members(date, time, members, user_input):
     [Returns]:
     prompt - 사용자가 입력한 질문에 방문요일, 시간, 인원수에 따라 다른 키워드를 추가한 문자열.
     """
-    # 인원수가 4명 이상인 경우 faiss 검색에 "예약가능"이 포함되도록 함
-    if members == "4명 이상":
-        prompt = user_input + f"{date} {time} 예약 가능"
-    # 인원수가 혼자인 경우 faiss 검색에 "혼자"가 포함되도록 함
-    elif members == "혼자": 
-        prompt = user_input + f"{date} {time} 혼자"
-    else:
-        prompt = user_input + f"{date} {time}"
-    return prompt
+    # 인원수가 4명 이상이면 "예약 가능", 혼자면 "혼자"를 덧붙인다.
+    # 예전엔 질문 뒤에 공백 없이 붙여서 "따뜻한 국물목요일 점심"처럼 단어가 한 덩어리가 됐다.
+    # 비어 있는 값은 빼고 공백으로 잇는다.
+    extra = {"4명 이상": "예약 가능", "혼자": "혼자"}.get(members, "")
+    return " ".join(x for x in [user_input.strip(), date or "", time or "", extra] if x)
 
 
 def filter_fixed_address_purpose_text1(input_address, purpose_choice, data):
