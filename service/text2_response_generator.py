@@ -5,12 +5,74 @@ import re
 import faiss
 import numpy as np
 
+from sklearn.feature_extraction.text import TfidfVectorizer
+
 from service.config import config, generate
 from service.faiss_utils import embed_text
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EMB_CACHE = None
 MAX_HISTORY = 6          # 대화 기록은 최근 3턴(질문+응답)만 넣는다
+
+# ── 추천 근거로 인용할 리뷰 고르기 ──────────────────────────────────────────
+# 지금까지 LLM 에 넘어가던 것은 text2(속성 요약)뿐이었다. 거기엔 "분위기: 편안함"처럼
+# 라벨만 있고 손님이 쓴 문장이 없는데도 프롬프트는 "리뷰 내용에 근거해 설명해줘"라고 시켰다.
+# 볼 수 없는 것을 근거로 대라고 시킨 셈이라, 추천 이유가 라벨을 말로 풀어쓴 것에 그쳤다.
+# 원문 리뷰 129,742건은 데이터에 있는데 서비스 경로가 한 번도 읽지 않았다.
+#
+# all_reviews 형식: '2024.08.16.: 리뷰내용 | 2023.08.29.: 리뷰내용'
+# 날짜 접두는 조각 54,809개 중 54,581개에 붙어 있다.
+_DATE = re.compile(r"^\s*\d{4}\.\d{1,2}\.\d{1,2}\.?:?\s*")
+QUOTE_MIN = 15           # 이보다 짧으면 근거가 못 된다 ("맛있어요", "굿")
+QUOTE_CUT = 120          # 프롬프트에 넣을 때 자르는 길이 (리뷰 중앙값 53자, 최대 1,876자)
+QUOTES_PER_PLACE = 2
+
+
+def split_reviews(raw) -> list[str]:
+    """all_reviews 를 리뷰 단위로 나누고 날짜 접두를 떼어낸다."""
+    if not isinstance(raw, str):
+        return []
+    return [s for s in (_DATE.sub("", p).strip() for p in raw.split(" | "))
+            if len(s) >= QUOTE_MIN]
+
+
+def pick_quotes(question: str, frame, k: int = QUOTES_PER_PLACE) -> dict:
+    """후보마다 질문에 가까운 리뷰를 k개 고른다. {후보 인덱스: [리뷰, ...]}
+
+    유사도는 TF-IDF 문자 n-gram 코사인(강의 #2 벡터 공간 모델). 한국어는 띄어쓰기로 토큰이
+    잘 안 잡혀 문자 n-gram 을 쓴다 (eval/retrievers.py 의 대조군 B 와 같은 설정).
+
+    임베딩(#8)을 쓰지 않는 이유는 응답 속도다. 후보 15곳이면 리뷰가 수백 건이라 문장마다
+    모델을 돌리면 응답이 몇 초 더 걸린다. 가게를 고르는 검색은 임베딩이 맡고(0.467),
+    고른 가게 안에서 어느 문장을 인용할지만 TF-IDF 로 정한다.
+
+    IDF 는 후보들의 리뷰만으로 계산한다. 그래야 '맛있어요'처럼 어디에나 나오는 말의 가중치가
+    낮아지고, 질문에 걸리는 말('주차', '조용', '아이')이 높아진다. 요약문에는 거의 없던
+    이런 표현이 원문에는 있다 (주차 27.7%, 아이 19.1%, 점심 17.1%, 혼자 14.3% 의 가게).
+    """
+    if "all_reviews" not in frame.columns or len(frame) == 0:
+        return {}
+    per_place = {i: split_reviews(r) for i, r in frame["all_reviews"].items()}
+    corpus, owner = [], []
+    for i, revs in per_place.items():
+        corpus += revs
+        owner += [i] * len(revs)
+    if not corpus:
+        return {}
+
+    vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), sublinear_tf=True)
+    sim = (vec.fit_transform(corpus) @ vec.transform([question]).T).toarray().ravel()
+    owner = np.asarray(owner)
+
+    out = {}
+    for i in per_place:
+        rows = np.flatnonzero(owner == i)
+        if rows.size == 0:
+            continue
+        top = rows[np.argsort(-sim[rows])[:k]]
+        out[i] = [corpus[r][:QUOTE_CUT] + ("…" if len(corpus[r]) > QUOTE_CUT else "")
+                  for r in top]
+    return out
 
 
 def _embeddings() -> np.ndarray:
@@ -91,11 +153,28 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
 
     card_notes = card_notes or {}
+    quotes = pick_quotes(user_input, top_15_restaurants)
     all_descriptions = "\n\n".join(
         f"{r['restaurant_name']} / {r['text2']} (영업 시간: {r['business_hours']})"
         + (f" [카드 결제 데이터: {card_notes[i]}]" if card_notes.get(i) else "")
+        + "".join(f'\n  리뷰: "{q}"' for q in quotes.get(i, []))
         for i, r in top_15_restaurants.iterrows()
     )
+    # 리뷰가 붙은 후보가 있을 때만 규칙을 넣는다. 없는데 "리뷰를 인용해"라고 시키면
+    # 속성 라벨을 리뷰처럼 지어낼 수 있다.
+    #
+    # 인용 후보는 TF-IDF 어휘 일치로 고른다(pick_quotes). 어휘는 맞춰도 감성은 못 본다 —
+    # "조용한 곳" 질문에 '조용해야만하는 부담감 엄청남... 의자가 딱딱하고 불편함' 같은 불만
+    # 리뷰가 '조용' 때문에 뽑힌 사례가 있었다. 리뷰 중 9.8%가 부정 표현을 담고 있어
+    # 응답당 인용 30개 중 3개쯤이 이렇다. 감성 분류기를 따로 두지 않고 LLM 이 걸러내게 한다.
+    quote_rule = (
+        "각 식당 아래 '리뷰:'로 붙은 문장은 손님이 실제로 쓴 리뷰야. 추천 이유에 그중 한두 개를 "
+        "따옴표로 그대로 따와서 근거로 보여줘. 붙어 있는 문장만 쓰고, 리뷰를 새로 지어내거나 "
+        "고쳐 쓰지 마. 리뷰가 안 붙은 식당은 인용 없이 설명해줘. "
+        "붙은 리뷰는 질문에 나온 낱말이 들어갔다는 이유로 고른 것이라 불만이 섞여 있을 수 있어. "
+        "불만을 추천 근거로 쓰지 마. 그 식당에 붙은 리뷰가 다 불만이면 인용을 생략하고, "
+        "불만 내용이 질문 조건과 어긋나면 그 식당은 추천에서 빼. "
+    ) if quotes else ""
     card_rule = (
         "식당 정보에 [카드 결제 데이터]가 있으면, 추천 이유 끝에 주 고객층을 "
         "'카드 결제 데이터 기준'이라고 밝히고 짧게 덧붙여줘. "
@@ -111,12 +190,14 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         f"위는 각 식당의 이름과 정보야. 사용자가 '{user_input}'이라고 요청했을 때, "
         "이 목록에 있는 식당만 검토해서 추천할 식당 3곳을 골라줘. "
         "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘. "
+        # ↑ 예전에는 LLM 에 리뷰가 안 넘어가서 이 지시를 지킬 수 없었다. 이제 아래 quote_rule 과 함께
+        #   실제 리뷰 문장이 후보 설명에 붙는다.
         "종합 평가가 '불만족'·'실망'이거나 위생 상태가 '불결', 서비스가 '최악'인 식당은 "
         "사용자가 따로 원하지 않는 한 추천하지 마. "
         "단, 요청과 실제로 맞는 식당만 골라. 맞는 곳이 3곳보다 적으면 그 수만큼만 추천하고, "
         "하나도 없으면 억지로 고르지 말고 '요청하신 조건에 맞는 식당을 찾지 못했어요'라고 답한 뒤 "
         "조건을 바꿔보라고 짧게 안내해줘. "
-        f"{card_rule}"
+        f"{quote_rule}{card_rule}"
     )
 
     try:
