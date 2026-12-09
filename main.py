@@ -936,6 +936,10 @@ elif st.session_state.page == 'next_page':
            
     # 사용자가 새로운 메시지를 입력한 후 응답 생성
     if st.session_state.messages[-1]["role"] != "assistant":
+        # 답할 질문은 대화 기록의 마지막 사용자 메시지에서 가져온다.
+        # chat_input 의 반환값(prompt)은 그 실행에서만 있어서, 답변을 만드는 도중 고정 질문을
+        # 바꾸는 등으로 화면이 다시 그려지면 prompt 가 없어 답변이 실패했다.
+        prompt = st.session_state.messages[-1]["content"]
         with st.chat_message("assistant", avatar=assistant_avatar):
             t_start = time.perf_counter()
             # show_time=True: 기다리는 동안 경과 시간(초)이 스피너 옆에 표시된다
