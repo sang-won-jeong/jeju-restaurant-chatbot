@@ -86,3 +86,9 @@ def _jeju_only(frame: pd.DataFrame) -> pd.DataFrame:
 
 df = _jeju_only(df)
 text2_df = _jeju_only(text2_df)
+
+# 같은 가게가 띄어쓰기만 다른 이름으로 두 번 들어간 경우가 28쌍 있다
+# (예: '교촌치킨 표선점' / '교촌치킨표선점', 주소 동일). 둘 다 후보에 오르면 15자리 중 두 자리를
+# 차지하고, LLM 이 이름이 달라 다른 가게로 보고 둘 다 추천할 수 있다. 앞의 것만 남긴다.
+_name_key = text2_df["restaurant_name"].astype(str).str.replace(r"\s+", "", regex=True)
+text2_df = text2_df[~pd.DataFrame({"n": _name_key, "a": text2_df["address_2"]}).duplicated(keep="first")]

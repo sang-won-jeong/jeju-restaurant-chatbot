@@ -74,11 +74,26 @@ def filter_fixed_datetime_members(date, time, members, user_input):
     [Returns]:
     prompt - 사용자가 입력한 질문에 방문요일, 시간, 인원수에 따라 다른 키워드를 추가한 문자열.
     """
-    # 인원수가 4명 이상이면 "예약 가능", 혼자면 "혼자"를 덧붙인다.
+    # LLM 에 넘길 질문: 요일·시간대·인원 맥락을 모두 붙인다.
     # 예전엔 질문 뒤에 공백 없이 붙여서 "따뜻한 국물목요일 점심"처럼 단어가 한 덩어리가 됐다.
-    # 비어 있는 값은 빼고 공백으로 잇는다.
-    extra = {"4명 이상": "예약 가능", "혼자": "혼자"}.get(members, "")
-    return " ".join(x for x in [user_input.strip(), date or "", time or "", extra] if x)
+    return " ".join(x for x in [user_input.strip(), date or "", time or "",
+                                _MEMBER_WORDS.get(members, "")] if x)
+
+
+# 인원수 → 리뷰 요약(text2)에 실제로 쓰인 표현.
+# '예약 가능'(띄어 씀)은 데이터에 0번, '예약가능'(붙여 씀)은 2,296번 나온다. 토큰이 달라지므로 데이터 표기를 따른다.
+# 혼자 방문은 '동행 대상: 혼자'(119곳)·'혼밥'(40곳)으로 적혀 있다.
+_MEMBER_WORDS = {"4명 이상": "예약가능", "혼자": "혼자 혼밥"}
+
+
+def build_search_query(members, user_input):
+    """임베딩 검색에 쓸 질문. 인원 키워드만 붙이고 요일·시간대는 붙이지 않는다.
+
+    리뷰 요약에 '목요일'은 0번, '점심'은 5번, '저녁'은 1번 나온다. 문서에 없는 단어를 질문 벡터에
+    섞으면 검색 방향만 흐려진다. 요일·시간대는 카드 결제 데이터(card_stats)가 후보를 거르고
+    순서를 정하는 데 쓰고, LLM 에는 filter_fixed_datetime_members 결과로 따로 전달한다.
+    """
+    return " ".join(x for x in [user_input.strip(), _MEMBER_WORDS.get(members, "")] if x)
 
 
 def filter_fixed_address_purpose_text1(input_address, purpose_choice, data):

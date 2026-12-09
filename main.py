@@ -31,7 +31,7 @@ from service.faiss_utils import load_faiss_index, embed_text
 from service.user_input_detector import detect_emotion_and_context
 from service.text1_response_generator import generate_response_with_faiss, generate_gemini_response_from_results
 from service.text2_response_generator import text2faiss, recommend_restaurant_from_subset
-from service.filter_fixed_inputs import filter_fixed_address_purpose, filter_fixed_datetime_members, filter_fixed_address_purpose_text1
+from service.filter_fixed_inputs import filter_fixed_address_purpose, filter_fixed_datetime_members, filter_fixed_address_purpose_text1, build_search_query
 from service import card_stats   # 카드 결제 데이터로 추천 보강 (config.yaml card_stats.enabled)
 
 
@@ -975,7 +975,10 @@ elif st.session_state.page == 'next_page':
                             st.session_state.selected_weekday = weekdays[st.session_state.selected_date.weekday()]
                     
                         print(f'날짜,시간,인원수: {st.session_state.selected_weekday}, {st.session_state.time_slot}, {st.session_state.members_num}')
+                        # 검색용 질문(인원 키워드만)과 LLM 용 질문(요일·시간대까지)을 나눈다
+                        search_query = build_search_query(st.session_state.members_num, prompt)
                         prompt = filter_fixed_datetime_members(st.session_state.selected_weekday, st.session_state.time_slot, st.session_state.members_num, prompt)
+                        print(f'검색 질문: {search_query} | LLM 질문: {prompt}')
 
                         wd, slot = st.session_state.selected_weekday, st.session_state.time_slot
                         if card_stats.enabled():
@@ -985,12 +988,12 @@ elif st.session_state.page == 'next_page':
                             all_closed = before > 0 and len(fixed_filtered) == 0
                             # (2-4) 리뷰 유사도 상위 후보를 넉넉히 뽑고, 그 시간대 결제 비중으로 다시 줄 세워 15곳
                             pool = int(config.get("card_stats", {}).get("candidate_pool", 30))
-                            scored = text2faiss(prompt, fixed_filtered, top_k=pool, with_scores=True)
+                            scored = text2faiss(search_query, fixed_filtered, top_k=pool, with_scores=True)
                             top_15 = card_stats.rerank(scored, wd, slot, top_k=15)
                             card_notes = {i: card_stats.describe(i, wd, slot) for i in top_15.index}
                         else:
                             # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출 (원래 동작)
-                            top_15 = text2faiss(prompt, fixed_filtered)
+                            top_15 = text2faiss(search_query, fixed_filtered)
                             card_notes = None
                             all_closed = False
                         print(f'faiss 추출 개수: {len(top_15)}')
