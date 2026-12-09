@@ -14,12 +14,11 @@ data:
   restaurant_info_data_csv: "data/crawled_kakao_restaurant_with_address_map_text2.csv"
 
 faiss:
+  # 검색 인덱스는 실행 중에 임베딩(.npy)으로 바로 만든다. 예전 .index 파일은 쓰지 않는다.
   # text2 와 같은 방식(어텐션 마스크 + L2 정규화)으로 다시 만든 것.
   # 질의 임베딩도 같은 방식이라 양쪽이 맞아야 검색이 제대로 된다.
   embeddings_path: "embeddings/text1_masked_mean_normalized.npy"
   # 기존(패딩 포함 평균): embeddings/archive/modified_updated_text1_restaurant_embeddings.npy
-  faiss_index: "embeddings/archive/modified_updated_text1_restaurant_faiss.index"
-  text2_faiss_index: "embeddings/archive/updated_text2_kakao_restaurant_faiss.index"
   # 어텐션 마스크를 적용해 다시 만든 임베딩. 기존 것보다 nDCG@5 가 0.399 → 0.467 (eval/results/RESULTS.md)
   text2_embeddings: "embeddings/text2_masked_mean_normalized.npy"
   # 기존(패딩 포함 평균): embeddings/archive/updated_text2_kakao_restaurant_embeddings.npy
