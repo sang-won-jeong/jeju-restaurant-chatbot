@@ -1,4 +1,5 @@
 import streamlit as st
+import time
 import streamlit.components.v1 as components
 import folium
 from streamlit_folium import st_folium
@@ -232,6 +233,24 @@ if st.session_state.page == 'main':
             margin-bottom: 8px;
         }
         
+        /* ── 스크롤하면 차례로 나타나기 ─────────────────────────────
+           CSS 스크롤 애니메이션(animation-timeline: view())을 지원하는 브라우저
+           (Chrome·Edge·최신 Safari)에서만 동작하고, 지원하지 않으면 그냥 다 보인다. */
+        @keyframes jeju-reveal {
+            from { opacity: 0; transform: translateY(48px); }
+            to   { opacity: 1; transform: none; }
+        }
+        @supports (animation-timeline: view()) {
+            .centered-text, .centered-subtext, .box, .box-2,
+            [data-testid="stHorizontalBlock"],
+            [data-testid="stElementContainer"]:has(iframe),
+            .box_whatIsSelected, .box_chatshape {
+                animation: jeju-reveal linear both;
+                animation-timeline: view();
+                animation-range: entry 0% entry 90%;
+            }
+        }
+
         /* ── 입력 위젯 ──────────────────────────────────────────────
            Streamlit 1.5x 이후 selectbox · date_input 내부 구조가 바뀌어
            예전 선택자(div[data-baseweb="select"], .stDateInput div, input[type='text'])가
@@ -477,7 +496,7 @@ if st.session_state.page == 'main':
     st.markdown(
         """
         <div class="centered-subtext first">
-            두 개 이상의 지역을 선택하실 경우, 차례대로 클릭해주세요.
+            두 개 이상의 지역을 선택하실 경우, 차례대로 클릭해주세요. 다시 클릭하면 선택이 풀립니다.
         </div>
         """,
         unsafe_allow_html=True
@@ -493,10 +512,13 @@ if st.session_state.page == 'main':
     selected_region_text = st.empty()
 
         
-    # 선택 초기화 버튼 클릭 시 선택된 지역 초기화
+    # 선택 초기화 버튼: 목록만 비운다. 마지막 클릭 기록(last_map_click)은 남겨 두어
+    # 지도가 돌려주는 '마지막 클릭'이 다시 추가되지 않게 한다.
+    # (예전엔 'reset' 표시를 넣고 두 칸을 잘라냈는데, 다른 위젯을 건드려 화면이 다시 그려지면
+    #  지도가 여전히 마지막 클릭 지역을 돌려줘서 초기화한 지역이 되살아났다.
+    #  그래서 초기화 후 마지막에 고른 지역 하나로만 추천되는 문제가 있었다.)
     if st.button("↺"):
         st.session_state.selected_regions = []
-        st.session_state.selected_regions.append('reset')
         
     
     # 제주도 중심 좌표
@@ -539,25 +561,6 @@ if st.session_state.page == 'main':
             'highlight': True
         }
 
-    geo_json = folium.GeoJson(
-        geojson_data,
-        name='jeju_districts',
-        style_function=lambda feature: {
-            'color': 'black',
-            'weight': 1,
-            'fillOpacity': 0,
-        },
-        highlight_function=on_click,
-        tooltip=folium.GeoJsonTooltip(
-            fields=['adm_nm'],  # Ensure that 'adm_nm' is the field name for the region name
-            aliases=['Region'],
-            localize=True
-        )
-    ).add_to(jeju_map)
-
-    # Streamlit에서 지도 표시
-    st_data = st_folium(jeju_map, width=800, height=400)
-    
     # 선택된 지역 이름을 처리        
     def selected_region_format(region): # 제주특별자치도 서귀포시 남원읍
         region_parts = region.split(' ')
@@ -573,21 +576,42 @@ if st.session_state.page == 'main':
         else:
             return region_parts[0]    
 
-    # 선택한 지역을 가져오기
-    if st_data and st_data.get('last_active_drawing'):
-        selected_region = st_data['last_active_drawing']['properties']['adm_nm']
+    geo_json = folium.GeoJson(
+        geojson_data,
+        name='jeju_districts',
+        # 선택된 지역은 주황색으로 칠한다
+        style_function=lambda feature: (
+            {'color': 'black', 'weight': 2, 'fillColor': '#ff8015', 'fillOpacity': 0.55}
+            if selected_region_format(feature['properties']['adm_nm']) in st.session_state.selected_regions
+            else {'color': 'black', 'weight': 1, 'fillOpacity': 0}
+        ),
+        highlight_function=on_click,
+        tooltip=folium.GeoJsonTooltip(
+            fields=['adm_nm'],  # Ensure that 'adm_nm' is the field name for the region name
+            aliases=['Region'],
+            localize=True
+        )
+    ).add_to(jeju_map)
 
-        # 지역이 이미 선택된 리스트에 없으면 추가
-        if selected_region_format(selected_region) not in st.session_state.selected_regions:
-            st.session_state.selected_regions.append(selected_region_format(selected_region))
-            
-    
-    st.session_state.selected_regions = [i for i in st.session_state.selected_regions]
-        
-    if st.session_state.selected_regions:
-        if st.session_state.selected_regions[0] == 'reset':
-            st.session_state.selected_regions = st.session_state.selected_regions[2:]
-            
+    # Streamlit에서 지도 표시
+    st_data = st_folium(jeju_map, width=800, height=400, key="jeju_map",
+                        returned_objects=["last_active_drawing", "last_clicked"])
+
+    # 선택한 지역을 가져오기
+    # 지도는 화면이 다시 그려질 때마다 '마지막 클릭'을 계속 돌려준다. 같은 클릭을 두 번
+    # 처리하지 않도록 클릭 위치까지 묶어 기억해 두고, 새 클릭일 때만 반영한다.
+    # 이미 고른 지역을 다시 클릭하면 선택이 풀린다.
+    if st_data and st_data.get('last_active_drawing') and st_data.get('last_clicked'):
+        region = selected_region_format(st_data['last_active_drawing']['properties']['adm_nm'])
+        click = (region, st_data['last_clicked'].get('lat'), st_data['last_clicked'].get('lng'))
+        if click != st.session_state.get('last_map_click'):
+            st.session_state.last_map_click = click
+            if region in st.session_state.selected_regions:
+                st.session_state.selected_regions.remove(region)
+            else:
+                st.session_state.selected_regions.append(region)
+            st.rerun()          # 바뀐 선택을 지도 색에 바로 반영
+
         
     selected_regions_display = ", ".join([display_format(region) for region in st.session_state.selected_regions])
 
@@ -873,6 +897,8 @@ elif st.session_state.page == 'next_page':
         avatar = user_avatar if message["role"] == "user" else assistant_avatar
         with st.chat_message(message["role"], avatar=avatar):
             st.write(message["content"],unsafe_allow_html=True)
+            if message.get("elapsed") is not None:
+                st.caption(f"⏱ 응답 시간 {message['elapsed']:.1f}초")
 
  
     if prompt := st.chat_input():
@@ -884,11 +910,13 @@ elif st.session_state.page == 'next_page':
     # 사용자가 새로운 메시지를 입력한 후 응답 생성
     if st.session_state.messages[-1]["role"] != "assistant":
         with st.chat_message("assistant", avatar=assistant_avatar):
-            # (Step 1) 1번, 2번 중 어느 질문인지 반환 [첫번째 gemini 호출]
-            which_csv = detect_emotion_and_context(prompt)
-            print("이 질문은" + which_csv)
+            t_start = time.perf_counter()
+            # show_time=True: 기다리는 동안 경과 시간(초)이 스피너 옆에 표시된다
+            with st.spinner("답변을 찾고 있어요...", show_time=True):
+                # (Step 1) 1번, 2번 중 어느 질문인지 반환 [첫번째 gemini 호출]
+                which_csv = detect_emotion_and_context(prompt)
+                print("이 질문은" + which_csv)
 
-            with st.spinner("Thinking..."):
                 # (Step 2) 2번 질문일 경우 (추천형 질문)
                 if int(which_csv[0]) == 2:
                     # (2-1) 고정질문 (방문지역, 방문목적) 기준으로 필터링
@@ -984,7 +1012,10 @@ elif st.session_state.page == 'next_page':
                     full_response = response.text # response 객체에서 텍스트 부분 추출
                 
                 placeholder.markdown(full_response,unsafe_allow_html=True)
-        message = {"role": "assistant", "content": full_response}
+            elapsed = time.perf_counter() - t_start
+            st.caption(f"⏱ 응답 시간 {elapsed:.1f}초")
+            print(f"응답 시간: {elapsed:.1f}초")
+        message = {"role": "assistant", "content": full_response, "elapsed": elapsed}
         st.session_state.messages.append(message)
         
 

@@ -92,8 +92,8 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         for i, r in top_15_restaurants.iterrows()
     )
     card_rule = (
-        "식당 정보에 [카드 결제 데이터]가 있으면, 추천 이유 끝에 그 수치 중 사용자의 요청·방문 시간과 "
-        "관련 있는 것을 '카드 결제 데이터 기준'이라고 밝히고 한 문장으로 덧붙여줘. "
+        "식당 정보에 [카드 결제 데이터]가 있으면, 추천 이유 끝에 주 고객층을 "
+        "'카드 결제 데이터 기준'이라고 밝히고 짧게 덧붙여줘. "
         "데이터가 없는 식당은 수치를 지어내지 마. "
     ) if card_notes else ""
     history = _history()

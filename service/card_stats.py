@@ -6,7 +6,7 @@
 
   1) 고른 요일·시간대에 결제가 한 건도 없는 가게(대부분 영업하지 않는 시간)를 후보에서 빼고
   2) 리뷰 유사도가 비슷하면 그 시간대에 실제로 손님이 많은 가게를 앞으로 올리고
-  3) 추천 이유에 카드 통계(시간대·요일 결제 비중, 주 고객층)를 근거로 덧붙인다.
+  3) 추천 이유에 카드 통계(주 고객층)를 근거로 덧붙인다.
 
 config.yaml 의 card_stats.enabled 를 false 로 두면 이 모듈은 아무것도 하지 않는다
 (원래 동작과 같다).
@@ -133,22 +133,19 @@ def rerank(scored: pd.DataFrame, weekday: str, time_slot: str, top_k: int = 15) 
     return out.sort_values("_score", ascending=False).head(top_k)
 
 
-def describe(index, weekday: str, time_slot: str) -> str:
-    """추천 이유에 붙일 한 줄. 통계가 없으면 빈 문자열."""
+def describe(index, weekday: str = "", time_slot: str = "") -> str:
+    """추천 이유에 붙일 한 줄(주 고객층). 통계가 없으면 빈 문자열.
+
+    요일·시간대 결제 비중은 후보를 거르고 순서를 정하는 데만 쓰고, 답변에는 넣지 않는다.
+    """
     if not enabled():
         return ""
     st_ = stats()
     if index not in st_.index:
         return ""
     r = st_.loc[index]
-    parts = []
-    if SLOT_COL.get(time_slot):
-        parts.append(f"{SLOT_LABEL[time_slot]} 결제 비중 {r[SLOT_COL[time_slot]]:.0%}")
-    if WEEKDAY_COL.get(weekday):
-        parts.append(f"{weekday} 결제 비중 {r[WEEKDAY_COL[weekday]]:.0%}")
     age, share = max(((a, r[c]) for a, c in AGE_COL.items()), key=lambda t: t[1])
-    parts.append(f"주 고객층 {age}({share:.0%})")
-    return ", ".join(parts)
+    return f"주 고객층 {age}({share:.0%})"
 
 
 def closed_message(weekday: str, time_slot: str) -> str:
