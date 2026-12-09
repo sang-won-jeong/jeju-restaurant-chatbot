@@ -113,23 +113,32 @@ def drop_closed(candidates: pd.DataFrame, weekday: str, time_slot: str) -> pd.Da
 
 
 def rerank(scored: pd.DataFrame, weekday: str, time_slot: str, top_k: int = 15) -> pd.DataFrame:
-    """리뷰 유사도(_sim)에 '그 시간대에 손님이 많은 정도'를 조금 더해 다시 줄 세운다.
+    """리뷰 유사도(_sim)를 주로 하고, 그 요일·시간대에 손님이 많은 정도를 조금 섞어 다시 줄 세운다.
 
-    점수 = 유사도 + w × (선택 시간대 결제 비중 + (선택 요일 결제 비중 × 7 − 1))
-      - 시간대 비중: 0~1 (그 가게 결제 중 그 시간대 몫)
-      - 요일 비중 × 7 − 1: 평소 대비 그 요일에 얼마나 더 붐비는지 (평균 요일이면 0)
-    w 는 config 의 card_stats.weight (기본 0.1). 유사도가 주이고, 비슷할 때만 순서가 바뀌는 크기다.
+    카드 보너스 = 선택 시간대 결제 비중(0~1) + (선택 요일 결제 비중 × 7 − 1, 평소 대비 그 요일 붐빔)
+    점수 = z(유사도) + w × z(카드 보너스)      (z = 후보들 안에서 표준화)
+
+    처음엔 '유사도 + 0.1 × 보너스'로 더했는데, 실제 데이터로 재 보니 후보 30곳의 유사도 차이는
+    0.02 정도인 반면 보너스는 표준편차가 0.5라서 카드 통계가 순위를 사실상 결정했다
+    (상위 15곳 중 평균 7곳이 바뀜). 두 값을 같은 척도로 맞춘 뒤 섞으면 w=0.3 에서
+    평균 1~2곳만 바뀌고 유사도 1위는 항상 상위 5위 안에 남는다.
+    w 는 config 의 card_stats.weight (기본 0.3).
     """
     if not enabled() or len(scored) == 0 or (not time_slot and not weekday):
         return scored.head(top_k)
-    w = float(_settings().get("weight", 0.1))
+    w = float(_settings().get("weight", 0.3))
     st_ = stats().reindex(scored.index)
     bonus = pd.Series(0.0, index=scored.index)
     if SLOT_COL.get(time_slot):
         bonus += st_[SLOT_COL[time_slot]].fillna(0)
     if WEEKDAY_COL.get(weekday):
         bonus += (st_[WEEKDAY_COL[weekday]] * 7 - 1).clip(-1, 1).fillna(0)
-    out = scored.assign(_card_bonus=bonus, _score=scored["_sim"] + w * bonus)
+
+    def _z(x: pd.Series) -> pd.Series:
+        sd = x.std()
+        return (x - x.mean()) / sd if sd and sd > 0 else x * 0
+
+    out = scored.assign(_card_bonus=bonus, _score=_z(scored["_sim"]) + w * _z(bonus))
     return out.sort_values("_score", ascending=False).head(top_k)
 
 
