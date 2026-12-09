@@ -84,22 +84,6 @@ def filter_fixed_datetime_members(date, time, members, user_input):
         prompt = user_input + f"{date} {time}"
     return prompt
 
-# 사용 예시
-if __name__ == "__main__":
-    # 사용자 입력 예시
-    input_address = '제주시 (제주특별자치도 북부)'  # 사용자가 입력한 지역 정보
-    purpose_choice = '식사'  # 목적 선택 (예: '상관없음', '식사', '카페/디저트')
-    
-    # 수정된 파일 경로
-    categorized_data_file = '../data/categorized_restaurants.csv'  # 업로드된 경로 사용
-    output_filename = 'map_purpose_filtered_example.csv'  # 결과를 저장할 파일 이름
-
-    # 레스토랑 필터링 및 추천
-    filtered_recommendations = filter_fixed_address_purpose(input_address, purpose_choice, categorized_data_file, output_filename)
-
-    if filtered_recommendations is not None:
-        print(f"Recommended restaurants saved to {output_filename}")
-
 
 def filter_fixed_address_purpose_text1(input_address, purpose_choice, data):
     """
