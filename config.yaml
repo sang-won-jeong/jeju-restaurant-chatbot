@@ -27,7 +27,8 @@ model:
   # 2026-12-07 기준 flash 계열 전반이 503(혼잡)을 자주 낸다. 3.8 / 3.7 은 전부 실패했고
   # 3.5 는 응답하다 말다 한다. 데모 전에 아래 후보를 한 번씩 돌려보고 되는 것으로 바꾼다.
   name: "gemini-3.5-flash"
-  # 혼잡하면 후보: gemini-3.6-flash · gemini-3.7-flash · gemini-3.8-flash
+  # name 이 혼잡(503)·한도(429)·없는 모델(404)로 실패하면 아래 순서대로 자동으로 다시 시도한다.
+  fallback_names: ["gemini-3.6-flash", "gemini-2.5-flash"]
   embedding_model_name: "jhgan/ko-sroberta-multitask" # Example embedding model
 
 card_stats:

@@ -1,5 +1,6 @@
 import streamlit as st
 import time
+import re
 import streamlit.components.v1 as components
 import folium
 from streamlit_folium import st_folium
@@ -31,6 +32,26 @@ from service.text1_response_generator import generate_response_with_faiss, gener
 from service.text2_response_generator import text2faiss, recommend_restaurant_from_subset
 from service.filter_fixed_inputs import filter_fixed_address_purpose, filter_fixed_datetime_members, filter_fixed_address_purpose_text1
 from service import card_stats   # 카드 결제 데이터로 추천 보강 (config.yaml card_stats.enabled)
+
+
+@st.cache_resource
+def load_text1_embeddings(path):
+    """검색형 경로의 임베딩(29MB)을 한 번만 읽는다. 예전엔 질문할 때마다 다시 읽었다."""
+    return np.load(path)
+
+
+def llm_error_message(e: Exception) -> str:
+    """LLM 호출 실패를 사용자에게 보여줄 문구로 바꾼다. 키 값은 절대 넣지 않는다."""
+    msg = str(e)
+    if "API_KEY_INVALID" in msg or "API key not valid" in msg:
+        return "API 키가 올바르지 않아요. 터미널에서 GOOGLE_API_KEY 를 다시 설정한 뒤 앱을 다시 실행해주세요."
+    if "GOOGLE_API_KEY" in msg:
+        return "API 키가 설정되지 않았어요. 앱을 실행한 터미널에서 GOOGLE_API_KEY 를 설정해주세요."
+    if "503" in msg or "UNAVAILABLE" in msg or "overloaded" in msg.lower():
+        return "지금 AI 서버가 혼잡해요. 잠시 후 다시 질문해주세요."
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+        return "API 사용량 한도를 넘었어요. 잠시 후 다시 시도하거나 다른 키를 사용해주세요."
+    return "답변을 만드는 중 문제가 생겼어요. 잠시 후 다시 질문해주세요."
 
 
 # 세션 상태에서 페이지 상태를 관리
@@ -913,95 +934,104 @@ elif st.session_state.page == 'next_page':
             t_start = time.perf_counter()
             # show_time=True: 기다리는 동안 경과 시간(초)이 스피너 옆에 표시된다
             with st.spinner("답변을 찾고 있어요...", show_time=True):
-                # (Step 1) 1번, 2번 중 어느 질문인지 반환 [첫번째 gemini 호출]
-                which_csv = detect_emotion_and_context(prompt)
-                print("이 질문은" + which_csv)
+                try:
+                    # (Step 1) 1번, 2번 중 어느 질문인지 반환 [첫번째 gemini 호출]
+                    which_csv = detect_emotion_and_context(prompt)
+                    print("이 질문은" + which_csv)
 
-                # (Step 2) 2번 질문일 경우 (추천형 질문)
-                if int(which_csv[0]) == 2:
-                    # (2-1) 고정질문 (방문지역, 방문목적) 기준으로 필터링
-                    fixed_filtered = filter_fixed_address_purpose(st.session_state.selected_regions, st.session_state.visit_purpose, text2_df)
+                    # (Step 2) 2번 질문일 경우 (추천형 질문)
+                    # 분류 결과 맨 앞의 숫자로 판단한다. "1", "1번", " 1\n..." 모두 처리하고,
+                    # 숫자가 없으면 추천형(2)으로 보낸다. (int(which_csv[0]) 은 "이 질문은 2" 같은 답에서 멈췄다)
+                    m = re.match(r"\s*([12])", which_csv)
+                    route = int(m.group(1)) if m else 2
+                    if route == 2:
+                        # (2-1) 고정질문 (방문지역, 방문목적) 기준으로 필터링
+                        fixed_filtered = filter_fixed_address_purpose(st.session_state.selected_regions, st.session_state.visit_purpose, text2_df)
 
-                    # (2-2) 고정질문 (날짜, 시간, 인원수) 기준으로 사용자 질문 수정
-                    weekdays = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일']
+                        # (2-2) 고정질문 (날짜, 시간, 인원수) 기준으로 사용자 질문 수정
+                        weekdays = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일']
                     
-                    if st.session_state.selected_date == None:
-                        st.session_state.selected_weekday = ""
-                    else:
-                        st.session_state.selected_weekday = weekdays[st.session_state.selected_date.weekday()]
+                        if st.session_state.selected_date == None:
+                            st.session_state.selected_weekday = ""
+                        else:
+                            st.session_state.selected_weekday = weekdays[st.session_state.selected_date.weekday()]
                     
-                    print(f'날짜,시간,인원수: {st.session_state.selected_weekday}, {st.session_state.time_slot}, {st.session_state.members_num}')
-                    prompt = filter_fixed_datetime_members(st.session_state.selected_weekday, st.session_state.time_slot, st.session_state.members_num, prompt)
+                        print(f'날짜,시간,인원수: {st.session_state.selected_weekday}, {st.session_state.time_slot}, {st.session_state.members_num}')
+                        prompt = filter_fixed_datetime_members(st.session_state.selected_weekday, st.session_state.time_slot, st.session_state.members_num, prompt)
 
-                    wd, slot = st.session_state.selected_weekday, st.session_state.time_slot
-                    if card_stats.enabled():
-                        # (2-3) 카드 결제 데이터: 고른 요일·시간대에 결제가 0인 가게 제외
-                        before = len(fixed_filtered)
-                        fixed_filtered = card_stats.drop_closed(fixed_filtered, wd, slot)
-                        all_closed = before > 0 and len(fixed_filtered) == 0
-                        # (2-4) 리뷰 유사도 상위 후보를 넉넉히 뽑고, 그 시간대 결제 비중으로 다시 줄 세워 15곳
-                        pool = int(config.get("card_stats", {}).get("candidate_pool", 30))
-                        scored = text2faiss(prompt, fixed_filtered, top_k=pool, with_scores=True)
-                        top_15 = card_stats.rerank(scored, wd, slot, top_k=15)
-                        card_notes = {i: card_stats.describe(i, wd, slot) for i in top_15.index}
-                    else:
-                        # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출 (원래 동작)
-                        top_15 = text2faiss(prompt, fixed_filtered)
-                        card_notes = None
-                        all_closed = False
-                    print(f'faiss 추출 개수: {len(top_15)}')
-                    print(f'faiss 추천된 데이터 : {top_15["restaurant_name"]}')
+                        wd, slot = st.session_state.selected_weekday, st.session_state.time_slot
+                        if card_stats.enabled():
+                            # (2-3) 카드 결제 데이터: 고른 요일·시간대에 결제가 0인 가게 제외
+                            before = len(fixed_filtered)
+                            fixed_filtered = card_stats.drop_closed(fixed_filtered, wd, slot)
+                            all_closed = before > 0 and len(fixed_filtered) == 0
+                            # (2-4) 리뷰 유사도 상위 후보를 넉넉히 뽑고, 그 시간대 결제 비중으로 다시 줄 세워 15곳
+                            pool = int(config.get("card_stats", {}).get("candidate_pool", 30))
+                            scored = text2faiss(prompt, fixed_filtered, top_k=pool, with_scores=True)
+                            top_15 = card_stats.rerank(scored, wd, slot, top_k=15)
+                            card_notes = {i: card_stats.describe(i, wd, slot) for i in top_15.index}
+                        else:
+                            # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출 (원래 동작)
+                            top_15 = text2faiss(prompt, fixed_filtered)
+                            card_notes = None
+                            all_closed = False
+                        print(f'faiss 추출 개수: {len(top_15)}')
+                        print(f'faiss 추천된 데이터 : {top_15["restaurant_name"]}')
 
-                    # (2-5) gemini 호출을 통해 추출된 15개의 레스토랑 중 추천 [두번째 gemini 호출]
-                    if all_closed:
-                        # 고른 요일·시간대에 영업하는 곳이 없으면 LLM 을 부르지 않고 바로 안내한다
-                        response = card_stats.closed_message(wd, slot)
-                    else:
-                        response = recommend_restaurant_from_subset(prompt, top_15, card_notes)
-                    print(response)
-
-                # (Step 3) 1번 질문일 경우 (검색형 질문)
-                else: 
-                    # (3-1) 신한카드 데이터에 고정질문 (방문지역, 방문 목적 기준으로)
-                    print(f'고정질문: {st.session_state.selected_regions, st.session_state.visit_purpose}')
-
-                    if st.session_state.selected_regions == []:
-                        filtered_df = df.copy()
-                    else:
-                        filtered_df = df[df['address_map'].apply(lambda x: isinstance(x, str) and any(addr in x for addr in st.session_state.selected_regions))]
-                        print(f'지역 필터링 완료, 길이: {len(filtered_df)}')
-
-                    if st.session_state.visit_purpose != '선택 안함':
-                        filtered_df = filtered_df[filtered_df['목적'] == st.session_state.visit_purpose]
-
-
-                    # (3-1) sql 쿼리 반환 [두번째 gemini 호출]
-                    sql_query = convert_question_to_sql(which_csv)
-                    print(f"Generated SQL Query: {sql_query}")
-                    # (2-2) sql 쿼리 적용 및 결과 반환
-
-                    sql_results = execute_sql_query_on_df(sql_query, filtered_df)
-
-                    # (2-3) 반환된 데이터가 없을 시 faiss 적용, 있다면 그대로 gemini 호출 [세번째 gemini 호출]
-
-                    if sql_results.empty:
-                        print("SQL query failed or returned no results. Falling back to FAISS.")
-
-                        # 위에서 이미 같은 조건으로 걸러둔 filtered_df 를 그대로 쓴다.
-                        # 원래는 filter_fixed_address_purpose_text1(..., df) 로 전체 데이터에
-                        # 똑같은 필터를 다시 걸었다. 결과는 같지만 9,390행을 두 번 훑는 셈이고,
-                        # 두 경로의 조건이 어긋나면 조용히 다른 결과가 나온다.
-                        embeddings_path = os.path.join(
-                            os.path.dirname(os.path.abspath(__file__)),
-                            config['faiss']['embeddings_path'])
-                        embeddings = np.load(embeddings_path)
-                        response = generate_response_with_faiss(prompt, filtered_df, embeddings, embed_text)
-                        print(response)
-                    else:
-                        response = generate_gemini_response_from_results(sql_results, prompt)
+                        # (2-5) gemini 호출을 통해 추출된 15개의 레스토랑 중 추천 [두번째 gemini 호출]
+                        if all_closed:
+                            # 고른 요일·시간대에 영업하는 곳이 없으면 LLM 을 부르지 않고 바로 안내한다
+                            response = card_stats.closed_message(wd, slot)
+                        else:
+                            response = recommend_restaurant_from_subset(prompt, top_15, card_notes)
                         print(response)
 
-            
+                    # (Step 3) 1번 질문일 경우 (검색형 질문)
+                    else: 
+                        # (3-1) 신한카드 데이터에 고정질문 (방문지역, 방문 목적 기준으로)
+                        print(f'고정질문: {st.session_state.selected_regions, st.session_state.visit_purpose}')
+
+                        if st.session_state.selected_regions == []:
+                            filtered_df = df.copy()
+                        else:
+                            filtered_df = df[df['address_map'].apply(lambda x: isinstance(x, str) and any(addr in x for addr in st.session_state.selected_regions))]
+                            print(f'지역 필터링 완료, 길이: {len(filtered_df)}')
+
+                        if st.session_state.visit_purpose != '선택 안함':
+                            filtered_df = filtered_df[filtered_df['목적'] == st.session_state.visit_purpose]
+
+
+                        # (3-1) sql 쿼리 반환 [두번째 gemini 호출]
+                        sql_query = convert_question_to_sql(which_csv)
+                        print(f"Generated SQL Query: {sql_query}")
+                        # (2-2) sql 쿼리 적용 및 결과 반환
+
+                        sql_results = execute_sql_query_on_df(sql_query, filtered_df)
+
+                        # (2-3) 반환된 데이터가 없을 시 faiss 적용, 있다면 그대로 gemini 호출 [세번째 gemini 호출]
+
+                        if sql_results.empty:
+                            print("SQL query failed or returned no results. Falling back to FAISS.")
+
+                            # 위에서 이미 같은 조건으로 걸러둔 filtered_df 를 그대로 쓴다.
+                            # 원래는 filter_fixed_address_purpose_text1(..., df) 로 전체 데이터에
+                            # 똑같은 필터를 다시 걸었다. 결과는 같지만 9,390행을 두 번 훑는 셈이고,
+                            # 두 경로의 조건이 어긋나면 조용히 다른 결과가 나온다.
+                            embeddings_path = os.path.join(
+                                os.path.dirname(os.path.abspath(__file__)),
+                                config['faiss']['embeddings_path'])
+                            embeddings = load_text1_embeddings(embeddings_path)
+                            response = generate_response_with_faiss(prompt, filtered_df, embeddings, embed_text)
+                            print(response)
+                        else:
+                            response = generate_gemini_response_from_results(sql_results, prompt)
+                            print(response)
+                except Exception as e:
+                    # API 키 오류·서버 혼잡(503)·사용량 초과(429) 등으로 LLM 호출이 실패하면
+                    # 빨간 오류 화면(트레이스백) 대신 안내 문구를 보여주고, 자세한 내용은 터미널에 남긴다.
+                    print(f"[error] {type(e).__name__}: {e}")
+                    response = llm_error_message(e)
+
                 placeholder = st.empty()
                 full_response = ''
                 
@@ -1026,9 +1056,9 @@ elif st.session_state.page == 'next_page':
         st.session_state.selected_regions = []
         st.session_state.selected_date = None
         st.session_state.messages = [{"role": "assistant", "content": "오늘의 기분이나 상황을 입력해주세요. 그에 맞는 제주의 멋진 곳을 추천해드립니다."}]  # 채팅 기록 초기화
-        
-        # 대화 기록 초기화
-        # clear_chat_history()
+        # LLM 에 넣는 이전 대화도 지운다. 화면만 지우고 이걸 남겨두면
+        # 새로 시작한 대화에 지난 질문·답변이 섞여 들어갔다.
+        st.session_state.multi_turn_context = []
 
     # 뒤로가기 버튼 생성
     st.button("⇦ 뒤로", on_click=go_to_previous)
@@ -1162,11 +1192,12 @@ elif st.session_state.page == 'next_page':
             unsafe_allow_html=True
         )
         # 지역 확인 및 수정
-        regions_list = ["서귀포시 (제주특별자치도 남부)", "서귀포시 남원읍", "서귀포시 대정읍", "서귀포시 성산읍", "서귀포시 안덕면", "서귀포시 표선면", "제주시 (제주특별자치도 북부)", "제주시 구좌읍", "제주시 애월읍", "제주시 우도면", "제주시 조천읍", "제주시 한경면", "제주시 한림읍"]
+        regions_list = ["서귀포시 (제주특별자치도 남부)", "서귀포시 남원읍", "서귀포시 대정읍", "서귀포시 성산읍", "서귀포시 안덕면", "서귀포시 표선면", "제주시 (제주특별자치도 북부)", "제주시 구좌읍", "제주시 애월읍", "제주시 우도면", "제주시 조천읍", "제주시 추자면", "제주시 한경면", "제주시 한림읍"]
         tmp_selected = st.multiselect(
             "지역",
             regions_list,
-            default=st.session_state.selected_regions,
+            # 목록에 없는 값이 기본값에 있으면 Streamlit 이 오류로 멈춘다 (예: 지도에서 고른 추자면)
+            default=[r for r in st.session_state.selected_regions if r in regions_list],
             label_visibility="collapsed"
         )
         

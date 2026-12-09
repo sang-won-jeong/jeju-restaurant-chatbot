@@ -122,5 +122,6 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         del history[:-MAX_HISTORY]           # 기록이 무한히 늘지 않게 자른다
         return response
     except Exception as e:
+        # API 오류(키·혼잡·한도)를 "정보 부족"으로 덮으면 원인을 알 수 없다. main.py 로 올린다.
         print(f"[recommend] {type(e).__name__}: {e}")
-        return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
+        raise

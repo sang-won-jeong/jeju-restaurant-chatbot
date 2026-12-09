@@ -46,8 +46,23 @@ def generate(prompt: str) -> str:
             "https://aistudio.google.com/apikey 에서 발급받아 아래처럼 설정하세요.\n"
             '  export GOOGLE_API_KEY="..."'
         )
-    resp = _client.models.generate_content(model=model_name, contents=prompt)
-    return (getattr(resp, "text", None) or "").strip()
+    # 서버 혼잡(503)·한도(429)·없는 모델(404)이면 config.yaml 의 예비 모델로 차례로 다시 시도한다.
+    # 키 오류(400/403)는 모델을 바꿔도 같으므로 바로 올린다.
+    last_err = None
+    for name in [model_name] + list(config["model"].get("fallback_names") or []):
+        try:
+            resp = _client.models.generate_content(model=name, contents=prompt)
+            if name != model_name:
+                print(f"[generate] {model_name} 대신 {name} 로 응답")
+            return (getattr(resp, "text", None) or "").strip()
+        except Exception as e:
+            msg = str(e)
+            if any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND")):
+                print(f"[generate] {name} 실패({type(e).__name__}), 다음 후보 시도")
+                last_err = e
+                continue
+            raise
+    raise last_err
 
 
 device = config["device"] if torch.cuda.is_available() else "cpu"
