@@ -228,46 +228,41 @@ if st.session_state.page == 'main':
             font-family: 'Pretendard', sans-serif;
             font-weight: 400;
             font-size: 1em;
-            margin-bottom: -25px;
+            margin-bottom: 8px;
         }
         
-        /* Selectbox 내부 옵션의 스타일 변경 */
-        div[data-baseweb="select"] > div {
+        /* ── 입력 위젯 ──────────────────────────────────────────────
+           Streamlit 1.5x 이후 selectbox · date_input 내부 구조가 바뀌어
+           예전 선택자(div[data-baseweb="select"], .stDateInput div, input[type='text'])가
+           맞지 않는다. 특히 input[type='text'] 가 selectbox 안의 입력칸까지 잡아
+           회색 테두리 안에 흰 알약 모양이 겹쳐 보였고, .stDateInput div 투명 처리 때문에
+           날짜 칸이 테두리 없는 글자로만 보여 선택할 수 없는 것처럼 보였다. */
+
+        /* selectbox · date_input 의 바깥 상자: 흰 알약 모양 */
+        [data-testid="stSelectbox"] [role="group"],
+        [data-testid="stDateInput"] > div {
             background-color: white !important;
+            border: none !important;
+            border-radius: 25px !important;
+            box-shadow: none !important;
+            min-height: 50px;
+            max-width: 250px;
+            padding-left: 12px;
+            align-items: center;
+        }
+        /* 바깥 상자 안쪽 요소는 배경 없이 */
+        [data-testid="stSelectbox"] [role="group"] input,
+        [data-testid="stDateInput"] > div * {
+            background-color: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
             color: black !important;
-            border: white !important;
-            border-radius: 25px;
-            height: 50px;
-            display: flex;
-            align-items: center; /* 텍스트를 수직 중앙 정렬 */
-            padding-left: 10px; /* 텍스트 왼쪽 패딩 추가 */
+        }
+        [data-testid="stSelectbox"],
+        [data-testid="stDateInput"] {
+            margin-bottom: 12px;
         }
 
-        /* Selectbox 크기 조정 */
-        .stSelectbox div[data-baseweb="select"] {
-            max-width: 250px;  /* selectbox의 최대 너비 설정 */
-            margin-bottom: 20px;  /* selectbox와 아래 내용 간의 간격 설정 */
-        }
-        
-        /* 날짜 선택 박스의 외부 회색 컨테이너 제거 */
-        .stDateInput div {
-            background-color: transparent !important; /* 배경색 투명하게 */
-            box-shadow: none !important; /* 그림자 제거 */
-            border: transparent !important;
-        }
-        
-        /* 날짜 선택 박스 내부 스타일 */
-        input[type='text'] {
-            background-color: white !important; /* 내부 배경을 흰색으로 설정 */
-            color: black !important;
-            border: white !important;
-            border-radius: 25px;
-            height: 50px !important; /* 높이를 50px로 설정 */
-            display: flex;
-            align-items: center;
-            padding-left: 20px !important;
-        }
-        
         .box_whatIsSelected {
             background-color: white;
             border-radius: 25px;
@@ -328,6 +323,13 @@ if st.session_state.page == 'main':
             min-height: 10px;
         }
         
+        div [data-testid="stElementContainer"]:has(> [data-testid="stButton"]) {
+            width: 100% !important;
+        }
+        div [data-testid="stButton"] button {
+            width: auto !important;
+            flex: 0 0 auto;
+        }
         div [data-testid="stButton"] {
             display: flex;
             justify-content: flex-end;
@@ -411,14 +413,17 @@ if st.session_state.page == 'main':
         # 선택안함 시 빈칸으로 저장
         else:
             selected_weekday = None
+            # 날짜를 골랐다가 '선택 안함'으로 되돌리면 이전 날짜가 남아 채팅에 쓰이던 문제
+            st.session_state.selected_date = None
         st.session_state.selected_weekday = selected_weekday
 
     # 시간대 선택 및 저장, 선택 안함 시 빈칸
     with col2:
         st.markdown("<div class='custom-label'>시간대를 선택해주세요.</div>", unsafe_allow_html=True)
         time_slot = st.selectbox(
-            "", 
-            ("선택 안함", "아침", "점심", "오후", "저녁", "밤")
+            "시간대",
+            ("선택 안함", "아침", "점심", "오후", "저녁", "밤"),
+            label_visibility="collapsed"
         )
         if time_slot == "선택 안함":
             time_slot = ""
@@ -428,8 +433,9 @@ if st.session_state.page == 'main':
     with col3:
         st.markdown("<div class='custom-label'>인원수를 선택해주세요.</div>", unsafe_allow_html=True)
         members_num = st.selectbox(
-            "", 
-            ("선택 안함", "혼자", "2명", "3명", "4명 이상")
+            "인원수",
+            ("선택 안함", "혼자", "2명", "3명", "4명 이상"),
+            label_visibility="collapsed"
         )
         if members_num == "선택 안함":
             members_num = ""
@@ -451,8 +457,9 @@ if st.session_state.page == 'main':
     col_center = st.columns([1, 1, 1])
     with col_center[1]:
         visit_purpose = st.selectbox(
-            "",
-            ("선택 안함", "식사", "카페/디저트")
+            "방문 목적",
+            ("선택 안함", "식사", "카페/디저트"),
+            label_visibility="collapsed"
         )
         st.session_state.visit_purpose = visit_purpose
         
@@ -609,14 +616,15 @@ if st.session_state.page == 'main':
     st.markdown(
         """
         <div class="box_chatshape">
-            감사합니다! 이제&nbsp<span class="text-bold">제주의 멋진 곳</span>을 추천해드리겠습니다☺️ 오른쪽 버튼을 두 번 눌러주세요&nbsp→
+            감사합니다! 이제&nbsp<span class="text-bold">제주의 멋진 곳</span>을 추천해드리겠습니다☺️ 오른쪽 버튼을 눌러주세요&nbsp→
         </div>
         """,
         unsafe_allow_html=True
     )
     
-    if st.button("채팅 시작"):
-        go_to_next_page()
+    # 클릭 후에 페이지 값을 바꾸면 이번 실행은 이미 끝난 뒤라 한 번 더 눌러야 넘어갔다.
+    # on_click 은 다시 실행되기 전에 불리므로 한 번에 넘어간다.
+    st.button("채팅 시작", on_click=go_to_next_page)
         
     st.markdown('<div class="spacing-50px"></div>', unsafe_allow_html=True)
 
@@ -740,6 +748,12 @@ elif st.session_state.page == 'next_page':
         div [data-testid="stChatInput"] {
             background-color: #ffefcc;
         }
+        /* 하단 입력창 띠 (예전 st-emotion-cache-* 클래스는 버전마다 바뀌어 안 맞는다) */
+        div [data-testid="stBottom"],
+        div [data-testid="stBottom"] > div,
+        div [data-testid="stBottomBlockContainer"] {
+            background-color: #ffefcc !important;
+        }
         div [data-testid="stBottomBlockContainer"] {
             padding: 1rem 1rem 30px;
         }
@@ -756,7 +770,11 @@ elif st.session_state.page == 'next_page':
         button[kind="secondary"]:hover {
             color: #ee8124;
         }
+        div [data-testid="stButton"] button {
+            width: auto !important;
+        }
         div [data-testid="stButton"] {
+            width: auto !important;
             position: fixed;
             top: 80px;
             left: 10px;
@@ -956,8 +974,7 @@ elif st.session_state.page == 'next_page':
         # clear_chat_history()
 
     # 뒤로가기 버튼 생성
-    if st.button("⇦ 뒤로"):
-        go_to_previous()
+    st.button("⇦ 뒤로", on_click=go_to_previous)
 
 
 
@@ -989,18 +1006,27 @@ elif st.session_state.page == 'next_page':
             st.session_state.selected_date = None
         if st.session_state.selected_date != None:
             date_option = st.selectbox(
-                "", 
+                "날짜 선택 여부",
                 ["선택 안함", "날짜 선택"],
-                index=1
+                index=1,
+                label_visibility="collapsed"
             )
         else:
             date_option = st.selectbox(
-                "",
+                "날짜 선택 여부",
                 ["선택 안함", "날짜 선택"],
-                index=0
+                index=0,
+                label_visibility="collapsed"
             )
         if date_option == "날짜 선택":
-            st.session_state.selected_date = st.date_input("", st.session_state.selected_date)
+            # 값이 None 이면 날짜 칸이 비어 None 을 돌려주고, 그러면 다음 실행에서
+            # 위 selectbox 가 '선택 안함'으로 돌아가 버린다. 비어 있으면 오늘 날짜로 시작한다.
+            import datetime
+            st.session_state.selected_date = st.date_input(
+                "방문 날짜",
+                st.session_state.selected_date or datetime.date.today(),
+                label_visibility="collapsed"
+            )
         else:
             st.session_state.selected_date = None
             
@@ -1018,9 +1044,10 @@ elif st.session_state.page == 'next_page':
             st.session_state.time_slot = "선택 안함"
 
         time_slot = st.selectbox(
-            "",
+            "시간대",
             ("선택 안함", "아침", "점심", "오후", "저녁", "밤"),
-            index=["선택 안함", "아침", "점심", "오후", "저녁", "밤"].index(st.session_state.time_slot)
+            index=["선택 안함", "아침", "점심", "오후", "저녁", "밤"].index(st.session_state.time_slot),
+            label_visibility="collapsed"
         )
         if time_slot == "선택 안함":
             time_slot = ""
@@ -1040,9 +1067,10 @@ elif st.session_state.page == 'next_page':
             st.session_state.members_num = "선택 안함"
         
         members_num = st.selectbox(
-            "",
+            "인원수",
             ("선택 안함", "혼자", "2명", "3명", "4명 이상"),
-            index=["선택 안함", "혼자", "2명", "3명", "4명 이상"].index(st.session_state.members_num)
+            index=["선택 안함", "혼자", "2명", "3명", "4명 이상"].index(st.session_state.members_num),
+            label_visibility="collapsed"
         )
         if members_num == "선택 안함":
             members_num = ""
@@ -1061,9 +1089,10 @@ elif st.session_state.page == 'next_page':
             st.session_state.visit_purpose = "선택 안함"
             
         st.session_state.visit_purpose = st.selectbox(
-            "",
+            "방문 목적",
             ("선택 안함", "식사", "카페/디저트"),
-            index=["선택 안함", "식사", "카페/디저트"].index(st.session_state.visit_purpose)
+            index=["선택 안함", "식사", "카페/디저트"].index(st.session_state.visit_purpose),
+            label_visibility="collapsed"
         )
         
         
@@ -1078,9 +1107,10 @@ elif st.session_state.page == 'next_page':
         # 지역 확인 및 수정
         regions_list = ["서귀포시 (제주특별자치도 남부)", "서귀포시 남원읍", "서귀포시 대정읍", "서귀포시 성산읍", "서귀포시 안덕면", "서귀포시 표선면", "제주시 (제주특별자치도 북부)", "제주시 구좌읍", "제주시 애월읍", "제주시 우도면", "제주시 조천읍", "제주시 한경면", "제주시 한림읍"]
         tmp_selected = st.multiselect(
-            "",
+            "지역",
             regions_list,
-            default=st.session_state.selected_regions
+            default=st.session_state.selected_regions,
+            label_visibility="collapsed"
         )
         
         st.session_state.selected_regions = tmp_selected
