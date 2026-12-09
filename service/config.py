@@ -75,3 +75,14 @@ mapbox_key = config["mapbox"]["mapbox_token"]
 # 이 전제가 깨지면 엉뚱한 식당이 검색되는데 조용히 틀리므로 여기서 못박아 둔다.
 df = pd.read_csv(os.path.join(ROOT, config["data"]["restaurant_data_csv"])).reset_index(drop=True)
 text2_df = pd.read_csv(os.path.join(ROOT, config["data"]["restaurant_info_data_csv"])).reset_index(drop=True)
+
+# 제주 밖 주소(서울·경기 등, 크롤링 때 이름이 같은 다른 지역 가게가 잡힌 것)와 주소가 없는 행은
+# 추천 후보에서 뺀다. 지역을 고르지 않으면 이런 가게가 그대로 추천될 수 있었다
+# (예: '은희네해장국' 서울 봉천동 지점). 카카오 7,049곳 중 74곳, 신한카드 9,390곳 중 1곳.
+# 인덱스는 다시 매기지 않는다. 인덱스 라벨이 곧 임베딩 행 번호라서, 행만 빼고 라벨은 그대로 둬야 한다.
+def _jeju_only(frame: pd.DataFrame) -> pd.DataFrame:
+    return frame[frame["address_map"].astype(str).str.contains("제주시|서귀포시", na=False)]
+
+
+df = _jeju_only(df)
+text2_df = _jeju_only(text2_df)

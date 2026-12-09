@@ -34,6 +34,9 @@ from service.filter_fixed_inputs import filter_fixed_address_purpose, filter_fix
 from service import card_stats   # 카드 결제 데이터로 추천 보강 (config.yaml card_stats.enabled)
 
 
+# 브라우저 탭 제목·아이콘 (없으면 탭에 'main' 이라고만 보인다)
+st.set_page_config(page_title="제주 맛집 추천 챗봇", page_icon="🍊")
+
 @st.cache_resource
 def load_text1_embeddings(path):
     """검색형 경로의 임베딩(29MB)을 한 번만 읽는다. 예전엔 질문할 때마다 다시 읽었다."""
