@@ -29,6 +29,7 @@ from service.user_input_detector import detect_emotion_and_context
 from service.text1_response_generator import generate_response_with_faiss, generate_gemini_response_from_results
 from service.text2_response_generator import text2faiss, recommend_restaurant_from_subset
 from service.filter_fixed_inputs import filter_fixed_address_purpose, filter_fixed_datetime_members, filter_fixed_address_purpose_text1
+from service import card_stats   # 카드 결제 데이터로 추천 보강 (config.yaml card_stats.enabled)
 
 
 # 세션 상태에서 페이지 상태를 관리
@@ -904,13 +905,31 @@ elif st.session_state.page == 'next_page':
                     print(f'날짜,시간,인원수: {st.session_state.selected_weekday}, {st.session_state.time_slot}, {st.session_state.members_num}')
                     prompt = filter_fixed_datetime_members(st.session_state.selected_weekday, st.session_state.time_slot, st.session_state.members_num, prompt)
 
-                    # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출
-                    top_15 = text2faiss(prompt, fixed_filtered) 
+                    wd, slot = st.session_state.selected_weekday, st.session_state.time_slot
+                    if card_stats.enabled():
+                        # (2-3) 카드 결제 데이터: 고른 요일·시간대에 결제가 0인 가게 제외
+                        before = len(fixed_filtered)
+                        fixed_filtered = card_stats.drop_closed(fixed_filtered, wd, slot)
+                        all_closed = before > 0 and len(fixed_filtered) == 0
+                        # (2-4) 리뷰 유사도 상위 후보를 넉넉히 뽑고, 그 시간대 결제 비중으로 다시 줄 세워 15곳
+                        pool = int(config.get("card_stats", {}).get("candidate_pool", 30))
+                        scored = text2faiss(prompt, fixed_filtered, top_k=pool, with_scores=True)
+                        top_15 = card_stats.rerank(scored, wd, slot, top_k=15)
+                        card_notes = {i: card_stats.describe(i, wd, slot) for i in top_15.index}
+                    else:
+                        # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출 (원래 동작)
+                        top_15 = text2faiss(prompt, fixed_filtered)
+                        card_notes = None
+                        all_closed = False
                     print(f'faiss 추출 개수: {len(top_15)}')
                     print(f'faiss 추천된 데이터 : {top_15["restaurant_name"]}')
 
-                    # (2-4) gemini 호출을 통해 추출된 15개의 레스토랑 중 추천 [두번째 gemini 호출]
-                    response = recommend_restaurant_from_subset(prompt, top_15)
+                    # (2-5) gemini 호출을 통해 추출된 15개의 레스토랑 중 추천 [두번째 gemini 호출]
+                    if all_closed:
+                        # 고른 요일·시간대에 영업하는 곳이 없으면 LLM 을 부르지 않고 바로 안내한다
+                        response = card_stats.closed_message(wd, slot)
+                    else:
+                        response = recommend_restaurant_from_subset(prompt, top_15, card_notes)
                     print(response)
 
                 # (Step 3) 1번 질문일 경우 (검색형 질문)
