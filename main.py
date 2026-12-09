@@ -44,6 +44,31 @@ def load_text1_embeddings(path):
     return np.load(path)
 
 
+def _point_in_ring(x, y, ring):
+    """ray casting: (x=경도, y=위도) 가 다각형 고리 안에 있는가"""
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def region_at(geojson, lat, lng):
+    """클릭 좌표가 들어 있는 지역의 adm_nm. 어느 지역에도 없으면(바다 등) None."""
+    for f in geojson["features"]:
+        g = f["geometry"]
+        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        for poly in polys:
+            # 바깥 고리 안이고 구멍(안쪽 고리) 밖이면 그 지역
+            if _point_in_ring(lng, lat, poly[0]) and not any(_point_in_ring(lng, lat, h) for h in poly[1:]):
+                return f["properties"]["adm_nm"]
+    return None
+
+
 def llm_error_message(e: Exception) -> str:
     """LLM 호출 실패를 사용자에게 보여줄 문구로 바꾼다. 키 값은 절대 넣지 않는다."""
     msg = str(e)
@@ -133,7 +158,11 @@ if st.session_state.page == 'main':
             background-image: url(__IMG_BANNER__);
             background-size: cover; /* 이미지 크기를 전체 영역에 맞춤 */
             background-position: center;
-            height: 470px; /* 배너의 높이 설정 */
+            /* 높이를 470px 로 고정하면 넓은 화면에서 이미지가 가로에 맞춰 커지면서 위아래가 잘려
+               귤 캐릭터 머리가 잘렸다. 이미지 비율(4536×1722)을 그대로 따르게 한다. */
+            height: auto;
+            aspect-ratio: 4536 / 1722;
+            min-height: 380px;
             width: calc(100vw + 40px); /* 페이지 전체 너비 + 양옆 여유 */
             margin-left: calc(-50vw + 50% - 20px); /* 가운데 정렬 후 왼쪽 끝까지 */
             display: flex;
@@ -276,7 +305,7 @@ if st.session_state.page == 'main':
             .centered-text, .centered-subtext, .box, .box-2,
             [data-testid="stHorizontalBlock"],
             [data-testid="stElementContainer"]:has(iframe),
-            .box_whatIsSelected, .box_chatshape {
+            .box_whatIsSelected {
                 animation: jeju-reveal linear both;
                 animation-timeline: view();
                 animation-range: entry 0% entry 90%;
@@ -391,6 +420,18 @@ if st.session_state.page == 'main':
         
         
         /* 하단 채팅모양 */
+        /* '채팅 시작' 줄은 화면 아래에 붙어 있게 한다. 지도에서 지역을 고른 뒤
+           스크롤하지 않고 바로 누를 수 있다. */
+        /* 컨테이너를 감싼 래퍼에 붙여야 한다(래퍼 높이가 컨테이너와 같아 컨테이너 자체는 움직일 공간이 없다) */
+        div[data-testid="stLayoutWrapper"]:has(> .st-key-start_bar),
+        div[data-testid="stElementContainer"]:has(> .st-key-start_bar) {
+            position: sticky;
+            bottom: 12px;
+            z-index: 20;
+        }
+        .st-key-start_bar .box_chatshape {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+        }
         .box_chatshape {
             background-color: white;
             border-radius: 25px;
@@ -610,41 +651,56 @@ if st.session_state.page == 'main':
         else:
             return region_parts[0]    
 
+    # 바탕 지도(경계선)는 선택과 상관없이 항상 같게 그린다. 선택에 따라 지도 자체가 바뀌면
+    # st_folium 이 지도를 통째로 다시 불러와 깜빡이고, 그 사이 클릭이 사라지기도 했다.
     geo_json = folium.GeoJson(
         geojson_data,
         name='jeju_districts',
-        # 선택된 지역은 주황색으로 칠한다
-        style_function=lambda feature: (
-            {'color': 'black', 'weight': 2, 'fillColor': '#ff8015', 'fillOpacity': 0.55}
-            if selected_region_format(feature['properties']['adm_nm']) in st.session_state.selected_regions
-            else {'color': 'black', 'weight': 1, 'fillOpacity': 0}
-        ),
+        style_function=lambda feature: {'color': 'black', 'weight': 1, 'fillOpacity': 0},
         highlight_function=on_click,
         tooltip=folium.GeoJsonTooltip(
             fields=['adm_nm'],  # Ensure that 'adm_nm' is the field name for the region name
-            aliases=['Region'],
+            aliases=['지역'],
             localize=True
         )
     ).add_to(jeju_map)
 
+    # 선택된 지역만 주황색으로 칠한 층. 바탕 지도와 따로 넘기면(feature_group_to_add)
+    # 지도를 다시 불러오지 않고 이 층만 바뀐다.
+    selected_layer = folium.FeatureGroup(name="selected")
+    _selected = [f for f in geojson_data["features"]
+                 if selected_region_format(f["properties"]["adm_nm"]) in st.session_state.selected_regions]
+    if _selected:
+        folium.GeoJson(
+            {"type": "FeatureCollection", "features": _selected},
+            style_function=lambda feature: {'color': 'black', 'weight': 2,
+                                            'fillColor': '#ff8015', 'fillOpacity': 0.55},
+        ).add_to(selected_layer)
+
     # Streamlit에서 지도 표시
     st_data = st_folium(jeju_map, width=800, height=400, key="jeju_map",
-                        returned_objects=["last_active_drawing", "last_clicked"])
+                        feature_group_to_add=selected_layer,
+                        returned_objects=["last_clicked"])
 
     # 선택한 지역을 가져오기
-    # 지도는 화면이 다시 그려질 때마다 '마지막 클릭'을 계속 돌려준다. 같은 클릭을 두 번
-    # 처리하지 않도록 클릭 위치까지 묶어 기억해 두고, 새 클릭일 때만 반영한다.
+    # 클릭한 좌표가 어느 지역 안에 있는지 직접 계산한다. 예전엔 '마지막으로 강조된 지역'
+    # (last_active_drawing)을 썼는데, 바다처럼 지역 밖을 클릭해도 이전 지역 값이 그대로 남아 있어
+    # 그 지역이 선택/해제되는 등 지도가 불안정했다.
+    # 같은 클릭을 두 번 처리하지 않도록 좌표를 기억해 두고, 새 클릭일 때만 반영한다.
     # 이미 고른 지역을 다시 클릭하면 선택이 풀린다.
-    if st_data and st_data.get('last_active_drawing') and st_data.get('last_clicked'):
-        region = selected_region_format(st_data['last_active_drawing']['properties']['adm_nm'])
-        click = (region, st_data['last_clicked'].get('lat'), st_data['last_clicked'].get('lng'))
+    clicked = (st_data or {}).get('last_clicked')
+    if clicked:
+        click = (clicked.get('lat'), clicked.get('lng'))
         if click != st.session_state.get('last_map_click'):
             st.session_state.last_map_click = click
-            if region in st.session_state.selected_regions:
-                st.session_state.selected_regions.remove(region)
-            else:
-                st.session_state.selected_regions.append(region)
-            st.rerun()          # 바뀐 선택을 지도 색에 바로 반영
+            region = region_at(geojson_data, click[0], click[1])
+            if region:
+                region = selected_region_format(region)
+                if region in st.session_state.selected_regions:
+                    st.session_state.selected_regions.remove(region)
+                else:
+                    st.session_state.selected_regions.append(region)
+                st.rerun()      # 선택 표시와 지도 색을 바로 반영
 
         
     selected_regions_display = ", ".join([display_format(region) for region in st.session_state.selected_regions])
@@ -670,20 +726,21 @@ if st.session_state.page == 'main':
             unsafe_allow_html=True
         )
         
-    st.markdown('<div class="spacing-100px"></div>', unsafe_allow_html=True)
-        
-    st.markdown(
-        """
-        <div class="box_chatshape">
-            감사합니다! 이제&nbsp<span class="text-bold">제주의 멋진 곳</span>을 추천해드리겠습니다☺️ 오른쪽 버튼을 눌러주세요&nbsp→
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-    
-    # 클릭 후에 페이지 값을 바꾸면 이번 실행은 이미 끝난 뒤라 한 번 더 눌러야 넘어갔다.
-    # on_click 은 다시 실행되기 전에 불리므로 한 번에 넘어간다.
-    st.button("채팅 시작", on_click=go_to_next_page)
+    st.markdown('<div class="spacing-50px"></div>', unsafe_allow_html=True)
+
+    # 안내 문구와 버튼을 한 컨테이너로 묶어 화면 아래에 붙인다(CSS .st-key-start_bar)
+    with st.container(key="start_bar"):
+        st.markdown(
+            """
+            <div class="box_chatshape">
+                감사합니다! 이제&nbsp<span class="text-bold">제주의 멋진 곳</span>을 추천해드리겠습니다☺️ 오른쪽 버튼을 눌러주세요&nbsp→
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+        # 클릭 후에 페이지 값을 바꾸면 이번 실행은 이미 끝난 뒤라 한 번 더 눌러야 넘어갔다.
+        # on_click 은 다시 실행되기 전에 불리므로 한 번에 넘어간다.
+        st.button("채팅 시작", on_click=go_to_next_page)
         
     st.markdown('<div class="spacing-50px"></div>', unsafe_allow_html=True)
 
