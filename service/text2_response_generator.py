@@ -52,11 +52,12 @@ def clean_text(text: str) -> str:
     return text
 
 
-def text2faiss(user_input, df, top_k=15):
+def text2faiss(user_input, df, top_k=15, with_scores=False):
     """고정질문으로 걸러진 df 안에서 질의와 가까운 식당 상위 top_k 개.
 
     df 의 인덱스 라벨을 임베딩 행 번호로 쓰므로, 원본 데이터가 0..N-1 인덱스여야 한다
     (service/config.py 에서 reset_index 로 보장).
+    with_scores=True 면 코사인 유사도를 `_sim` 열로 붙여 돌려준다(카드 데이터 재정렬용).
     """
     emb = _embeddings()
     rows = np.asarray(df.index.tolist(), dtype=int)
@@ -70,19 +71,31 @@ def text2faiss(user_input, df, top_k=15):
     index.add(sub)
 
     q = embed_text(user_input).reshape(1, -1).astype("float32")
-    _, idx = index.search(q, min(top_k, len(rows)))
-    return df.iloc[idx[0]]
+    sims, idx = index.search(q, min(top_k, len(rows)))
+    out = df.iloc[idx[0]]
+    return out.assign(_sim=sims[0]) if with_scores else out
 
 
-def recommend_restaurant_from_subset(user_input, top_15_restaurants):
-    """상위 후보를 LLM 에 넣어 3곳을 고르게 한다."""
+def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=None):
+    """상위 후보를 LLM 에 넣어 3곳을 고르게 한다.
+
+    card_notes: {후보 인덱스: "현지인 결제 비중 78%, ..."} — 있으면 각 식당 설명 뒤에 붙이고
+    추천 이유에 근거로 쓰게 한다. 없으면(None) 원래 동작과 같다.
+    """
     if len(top_15_restaurants) == 0:
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
 
+    card_notes = card_notes or {}
     all_descriptions = "\n\n".join(
         f"{r['restaurant_name']} / {r['text2']} (영업 시간: {r['business_hours']})"
-        for _, r in top_15_restaurants.iterrows()
+        + (f" [카드 결제 데이터: {card_notes[i]}]" if card_notes.get(i) else "")
+        for i, r in top_15_restaurants.iterrows()
     )
+    card_rule = (
+        "식당 정보에 [카드 결제 데이터]가 있으면, 추천 이유 끝에 그 수치 중 사용자의 요청·방문 시간과 "
+        "관련 있는 것을 '카드 결제 데이터 기준'이라고 밝히고 한 문장으로 덧붙여줘. "
+        "데이터가 없는 식당은 수치를 지어내지 마. "
+    ) if card_notes else ""
     history = _history()
     conversation_history = "\n".join(history[-MAX_HISTORY:])
 
@@ -92,7 +105,11 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants):
         f"{all_descriptions}\n"
         f"위는 각 식당의 이름과 정보야. 사용자가 '{user_input}'이라고 요청했을 때, "
         "이 목록에 있는 식당만 검토해서 추천할 식당 3곳을 골라줘. "
-        "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘."
+        "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘. "
+        "단, 요청과 실제로 맞는 식당만 골라. 맞는 곳이 3곳보다 적으면 그 수만큼만 추천하고, "
+        "하나도 없으면 억지로 고르지 말고 '요청하신 조건에 맞는 식당을 찾지 못했어요'라고 답한 뒤 "
+        "조건을 바꿔보라고 짧게 안내해줘. "
+        f"{card_rule}"
     )
 
     try:
