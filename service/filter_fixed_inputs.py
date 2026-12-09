@@ -77,13 +77,39 @@ def filter_fixed_datetime_members(date, time, members, user_input):
     # LLM 에 넘길 질문: 요일·시간대·인원 맥락을 모두 붙인다.
     # 예전엔 질문 뒤에 공백 없이 붙여서 "따뜻한 국물목요일 점심"처럼 단어가 한 덩어리가 됐다.
     return " ".join(x for x in [user_input.strip(), date or "", time or "",
-                                _MEMBER_WORDS.get(members, "")] if x)
+                                member_words(members, user_input)] if x)
 
 
 # 인원수 → 리뷰 요약(text2)에 실제로 쓰인 표현.
 # '예약 가능'(띄어 씀)은 데이터에 0번, '예약가능'(붙여 씀)은 2,296번 나온다. 토큰이 달라지므로 데이터 표기를 따른다.
 # 혼자 방문은 '동행 대상: 혼자'(119곳)·'혼밥'(40곳)으로 적혀 있다.
 _MEMBER_WORDS = {"4명 이상": "예약가능", "혼자": "혼자 혼밥"}
+
+# 사이드바 인원과 질문이 어긋날 수 있다. 인원을 '혼자'로 둔 채 "부모님이랑 성산 쪽 흑돼지"라고
+# 물으면 '혼자 혼밥'이 검색 질의와 LLM 질문 양쪽에 붙어, 부모님과 갈 사람에게 혼밥 맛집을
+# 추천했다 (인용 30개 중 6개가 혼밥 리뷰, 후보 1위도 바뀜. 인원을 '선택 안함'으로 두면 0개).
+#
+# 자유 질문이 사이드바 선택보다 구체적이므로 질문을 우선한다. 인원 키워드 자체는 도움이 되므로
+# (12/9 측정: nDCG@5 0.4667 → 0.4764) 없애지 않고, 질문과 어긋날 때만 붙이지 않는다.
+_COMPANION = ("부모님", "부모", "엄마", "아빠", "어머니", "아버지", "가족", "아이", "애들",
+              "친구", "동료", "연인", "여자친구", "남자친구", "아내", "남편", "신랑", "와이프",
+              "둘이", "셋이", "모시고", "데리고", "같이", "함께")
+_ALONE = ("혼자", "혼밥", "1인", "나홀로")
+
+
+def member_words(members, user_input: str) -> str:
+    """인원 고정 입력을 질의에 붙일 단어로 바꾼다. 질문과 어긋나면 빈 문자열.
+
+    사이드바는 이전 질문의 선택이 남아 있을 수 있어서, 질문에 동행이 적혀 있으면 그쪽을 믿는다.
+    """
+    q = user_input or ""
+    if members == "혼자" and any(w in q for w in _COMPANION):
+        print(f"[고정질문] 인원 '혼자'인데 질문에 동행이 있어 인원 키워드를 붙이지 않는다")
+        return ""
+    if members == "4명 이상" and any(w in q for w in _ALONE):
+        print(f"[고정질문] 인원 '4명 이상'인데 질문이 혼자라서 인원 키워드를 붙이지 않는다")
+        return ""
+    return _MEMBER_WORDS.get(members, "")
 
 
 def build_search_query(members, user_input):
@@ -93,7 +119,7 @@ def build_search_query(members, user_input):
     섞으면 검색 방향만 흐려진다. 요일·시간대는 카드 결제 데이터(card_stats)가 후보를 거르고
     순서를 정하는 데 쓰고, LLM 에는 filter_fixed_datetime_members 결과로 따로 전달한다.
     """
-    return " ".join(x for x in [user_input.strip(), _MEMBER_WORDS.get(members, "")] if x)
+    return " ".join(x for x in [user_input.strip(), member_words(members, user_input)] if x)
 
 
 def filter_fixed_address_purpose_text1(input_address, purpose_choice, data):
