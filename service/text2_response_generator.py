@@ -83,8 +83,9 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
     (제주 식당 중 약 19%가 리뷰 요약의 종합 평가가 '불만족', 약 10%가 위생 '불결').
     후보에서 아예 빼면 조건에 맞는 곳이 사라질 수 있어, LLM 이 고를 때 피하도록 지시한다.
 
-    card_notes: {후보 인덱스: "현지인 결제 비중 78%, ..."} — 있으면 각 식당 설명 뒤에 붙이고
-    추천 이유에 근거로 쓰게 한다. 없으면(None) 원래 동작과 같다.
+    card_notes: {후보 인덱스: "주 고객층 40대(31%)"} — 있으면 각 식당 설명 뒤에 붙이고
+    추천 이유에 근거로 쓰게 한다. 비거나 None 이면 원래 동작과 같다
+    (service/card_stats.describe 가 만든다).
     """
     if len(top_15_restaurants) == 0:
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"

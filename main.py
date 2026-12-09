@@ -990,7 +990,10 @@ elif st.session_state.page == 'next_page':
                             pool = int(config.get("card_stats", {}).get("candidate_pool", 30))
                             scored = text2faiss(search_query, fixed_filtered, top_k=pool, with_scores=True)
                             top_15 = card_stats.rerank(scored, wd, slot, top_k=15)
-                            card_notes = {i: card_stats.describe(i, wd, slot) for i in top_15.index}
+                            # 통계가 있는 곳만 담는다. 빈 문자열까지 넣으면 dict 가 비지 않아서
+                            # 카드 근거가 하나도 없는데도 프롬프트에 카드 규칙이 붙는다.
+                            card_notes = {i: n for i in top_15.index
+                                          if (n := card_stats.describe(i))}
                         else:
                             # (2-3) FAISS 검색을 통해 유사도가 높은 15가지 레스토랑 추출 (원래 동작)
                             top_15 = text2faiss(search_query, fixed_filtered)

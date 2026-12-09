@@ -32,6 +32,11 @@ WEEKDAY_COL = {d: f"{d}이용건수비중" for d in
 AGE_COL = {"20대 이하": "20대이하고객수비중", "30대": "30대고객수비중", "40대": "40대고객수비중",
            "50대": "50대고객수비중", "60대 이상": "60대이상고객수비중"}
 
+# 이용건수 구간 문자열은 '1_상위 10% 이하' ~ '6_90% 초과(하위 10% 이하)' 로 1이 결제가 가장 많다.
+_BAND = re.compile(r"^\s*([1-6])_")
+# '결제 0 = 영업 안 함'으로 믿을 수 있는 구간. config 의 card_stats.trust_volume_bands 로 바꾼다.
+_DEFAULT_TRUST_BAND = 4
+
 _STATS = None
 
 
@@ -66,7 +71,9 @@ def stats() -> pd.DataFrame:
     if _STATS is not None:
         return _STATS
 
-    cols = list(SLOT_COL.values()) + list(WEEKDAY_COL.values()) + list(AGE_COL.values()) + ["현지인이용비중"]
+    # 이용건수(결제 건수 구간)는 drop_closed 가 '결제 0'을 믿을지 판단하는 데 쓴다.
+    cols = (list(SLOT_COL.values()) + list(WEEKDAY_COL.values()) + list(AGE_COL.values())
+            + ["현지인이용비중", "이용건수"])
     card = card_df[["가맹점명", "지역"] + cols].copy()
     card["_name"] = card["가맹점명"].map(_norm_name)
     card["_addr"] = card["지역"].map(_norm_addr)
@@ -94,19 +101,44 @@ def stats() -> pd.DataFrame:
     return out
 
 
+def _trusted_zero(st_: pd.DataFrame) -> pd.Series:
+    """'결제 0'을 영업 안 하는 것으로 믿어도 되는 가게인가.
+
+    비중은 가맹점 한 곳의 **한 달치** 결제를 나눈 값이다(신한 데이터는 가맹점당 1행).
+    그래서 손님이 적은 가게는 그 달에 우연히 0 이 된다. 카카오 영업시간과 대조해 보면
+    '결제 0'인데 실제로는 그 요일에 문을 여는 비율이 구간별로 이렇게 갈린다.
+
+        이용건수 구간          결제 0 인 칸    그 0 이 오탐일 확률
+        1_상위 10% 이하           1.8%            12.0%
+        2_10~25%                4.0%            14.6%
+        3_25~50%                6.5%            21.6%
+        4_50~75%                6.2%            28.0%
+        5_75~90%                7.5%            52.6%   ← 절반 이상이 틀림
+        6_90% 초과(하위 10%)      19.9%            78.9%   ← 대부분 틀림
+
+    그래서 상위 구간(기본 1~4)만 믿고, 그 아래는 0 을 '모름'으로 보고 빼지 않는다.
+    통계가 아예 없는 가게(NaN)도 빼지 않는다.
+    """
+    upto = int(_settings().get("trust_volume_bands", _DEFAULT_TRUST_BAND))
+    band = st_["이용건수"].astype(str).str.extract(_BAND)[0]
+    return band.isin([str(b) for b in range(1, upto + 1)]).fillna(False)
+
+
 def drop_closed(candidates: pd.DataFrame, weekday: str, time_slot: str) -> pd.DataFrame:
     """고른 요일·시간대에 카드 결제가 0인 가게를 뺀다. 통계가 없는 가게는 그대로 둔다.
 
+    결제가 적은 가게의 0 은 믿지 않는다(_trusted_zero 참고).
     다 빠지면 빈 결과를 돌려준다. 그 시간에 영업하지 않는 가게를 추천하는 것보다
     "그 시간대에 영업하는 곳이 없다"고 알려주는 편이 맞다(main.py 가 안내 문구를 띄운다).
     """
     if not enabled() or len(candidates) == 0:
         return candidates
     st_ = stats().reindex(candidates.index)
+    trusted = _trusted_zero(st_)
     closed = pd.Series(False, index=candidates.index)
     for col in [SLOT_COL.get(time_slot), WEEKDAY_COL.get(weekday)]:
         if col:
-            closed |= st_[col].fillna(1) == 0       # 통계 없음(NaN) = 빼지 않음
+            closed |= (st_[col].fillna(1) == 0) & trusted   # 통계 없음(NaN) = 빼지 않음
     kept = candidates[~closed]
     print(f"[card_stats] 결제 0인 요일·시간대로 {int(closed.sum())}곳 제외 → {len(kept)}곳")
     return kept
@@ -142,10 +174,11 @@ def rerank(scored: pd.DataFrame, weekday: str, time_slot: str, top_k: int = 15) 
     return out.sort_values("_score", ascending=False).head(top_k)
 
 
-def describe(index, weekday: str = "", time_slot: str = "") -> str:
+def describe(index) -> str:
     """추천 이유에 붙일 한 줄(주 고객층). 통계가 없으면 빈 문자열.
 
     요일·시간대 결제 비중은 후보를 거르고 순서를 정하는 데만 쓰고, 답변에는 넣지 않는다.
+    (그래서 요일·시간대를 인자로 받지 않는다.)
     """
     if not enabled():
         return ""

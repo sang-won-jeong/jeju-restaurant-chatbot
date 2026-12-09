@@ -27,6 +27,10 @@ def convert_question_to_sql(type):
     6. SQL 쿼리는 백틱(`)으로 감싸서 칼럼명을 사용해. 예: `판매음식종류`, `개설일자`.
     7. 쿼리에 대한 설명은 필요 없고, 결과로 오직 SQL 쿼리만 반환해줘.
     8. LIMIT과 BETWEEN 쓰지마.
+    9. '사람 많은', '붐비는', '인기 있는'처럼 규모를 묻는 질문이거나 아래 정리에서 이용건수가 '높아야됨'이면,
+    비중 ORDER BY 만 쓰지 말고 결제 건수가 많은 가맹점으로 범위도 좁혀.
+        예시: WHERE (`이용건수` LIKE '%상위 10%' OR `이용건수` LIKE '%10~25%') ORDER BY `12시13시이용건수비중` DESC
+    비중은 한 가맹점의 결제를 요일·시간대로 나눈 비율이라서, 손님이 적은 가게일수록 쉽게 100%가 된다.
 
     {type}
     """
@@ -82,6 +86,37 @@ def validate_sql(query: str, columns) -> tuple[bool, str]:
     return True, "ok"
 
 
+# 비중 컬럼으로 줄 세운 쿼리인지 (ORDER BY `...이용건수비중`)
+_SHARE_ORDER = re.compile(r"ORDER\s+BY\s+`?[^`\s,]*비중`?", re.I)
+# 이용건수 구간 문자열은 '1_상위 10% 이하' ~ '6_90% 초과(하위 10% 이하)' 로 1이 가장 많다
+_BAND = re.compile(r"^\s*([1-6])_")
+TRUSTED_BANDS = (1, 2, 3, 4)
+
+
+def drop_low_volume(result_df, query, bands=TRUSTED_BANDS):
+    """비중 순으로 줄 세운 결과에서 결제 건수가 적은 가맹점을 뺀다.
+
+    비중은 가맹점 한 곳의 **한 달치** 결제를 요일·시간대로 나눈 값이다(가맹점당 1행).
+    그래서 손님이 적은 가게는 그 달에 우연히 한 시간대에만 결제가 찍혀 비중이 100%가 된다.
+    실제로 '12시13시이용건수비중'이 100%인 22곳 중 21곳이 이용건수 하위 10% 구간이었고,
+    그 탓에 "점심에 사람 많은 식당"이 제주에서 가장 한적한 가게(심지어 식당이 아닌
+    에어컨 총판·운동센터)를 내놓았다.
+
+    비중으로 정렬하지 않는 쿼리는 건드리지 않는다. 다 빠지면 원래 결과를 그대로 둔다.
+    """
+    if result_df.empty or "이용건수" not in result_df.columns:
+        return result_df
+    if not _SHARE_ORDER.search(query or ""):
+        return result_df
+    band = result_df["이용건수"].astype(str).str.extract(_BAND)[0]
+    keep = band.isin([str(b) for b in bands])
+    if not keep.any():
+        print(f"[SQL] 이용건수 상위 구간이 하나도 없어 그대로 둔다 ({len(result_df)}행)")
+        return result_df
+    print(f"[SQL] 비중 정렬이라 결제 건수 적은 가맹점 {int((~keep).sum())}곳 제외 → {int(keep.sum())}행")
+    return result_df[keep]
+
+
 def execute_sql_query_on_df(query, df):
     ok, reason = validate_sql(query, df.columns)
     if not ok:
@@ -89,7 +124,7 @@ def execute_sql_query_on_df(query, df):
         return pd.DataFrame()
     try:
         result_df = ps.sqldf(query, {"df": df})
-        return result_df
+        return drop_low_volume(result_df, query)
     except Exception as e:
         print(f"[SQL 실행 오류] {type(e).__name__}: {e}\n  쿼리: {query!r}")
         return pd.DataFrame()

@@ -9,21 +9,17 @@ import sys
 import yaml
 
 print("1) API 키 확인")
+# 키는 환경변수에서만 읽는다. config.yaml 은 git 으로 추적하는 파일이라 키를 적으면
+# 그대로 레포에 올라간다 (service/config.py 도 환경변수만 본다).
 key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-src = "환경변수"
-if not key:
-    try:
-        with open("config.yaml", encoding="utf-8") as f:
-            key = ((yaml.safe_load(f) or {}).get("google_api") or {}).get("api_key", "")
-        src = "config.yaml"
-    except FileNotFoundError:
-        key = ""
 if not key or key == "-":
-    print("   ✗ 키를 못 찾았습니다.")
-    print("     PowerShell:  $env:GOOGLE_API_KEY=\"발급받은키\"   (같은 창에서 streamlit 실행)")
-    print("     cmd       :  set GOOGLE_API_KEY=발급받은키")
+    print("   ✗ 환경변수에서 키를 못 찾았습니다. config.yaml 에는 적지 마세요(레포에 올라갑니다).")
+    print("     macOS/Linux: export GOOGLE_API_KEY=\"발급받은키\"   (같은 창에서 streamlit 실행)")
+    print("     PowerShell :  $env:GOOGLE_API_KEY=\"발급받은키\"")
+    print("     cmd        :  set GOOGLE_API_KEY=발급받은키")
     sys.exit(1)
-print(f"   ✓ {src}에서 읽음 (앞 6자리: {key[:6]}…, 길이 {len(key)})")
+# 키 값은 찍지 않는다. 길이만으로도 붙여넣기 사고는 가려낼 수 있다.
+print(f"   ✓ 환경변수에서 읽음 (길이 {len(key)})")
 if key != key.strip() or key.startswith(("'", '"')):
     print("   ⚠ 키 앞뒤에 공백이나 따옴표가 붙어 있습니다. 지우고 다시 넣으세요.")
 

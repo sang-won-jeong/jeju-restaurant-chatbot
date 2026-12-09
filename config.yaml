@@ -28,7 +28,11 @@ model:
   # 3.5 는 응답하다 말다 한다. 데모 전에 아래 후보를 한 번씩 돌려보고 되는 것으로 바꾼다.
   name: "gemini-3.5-flash"
   # name 이 혼잡(503)·한도(429)·없는 모델(404)로 실패하면 아래 순서대로 자동으로 다시 시도한다.
-  fallback_names: ["gemini-3.6-flash", "gemini-2.5-flash"]
+  # 2026-12-09 실측(models.list 에 떠도 실제로 호출해 봐야 안다):
+  #   3.6-flash 7.0초 ✓ · 3.5-flash-lite 1.9초 ✓ · 3.1-flash-lite 6.3초 ✓
+  #   3.7-flash 104초 / 3.8-flash 141초 — 되지만 너무 느려 데모에 못 쓴다
+  #   2.5-flash · 2.5-flash-lite — 404 "no longer available to new users" (목록에는 보이지만 죽었다)
+  fallback_names: ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
   embedding_model_name: "jhgan/ko-sroberta-multitask" # Example embedding model
 
 card_stats:
@@ -39,6 +43,10 @@ card_stats:
   enabled: true
   candidate_pool: 30
   weight: 0.3   # 재정렬 세기(유사도와 같은 척도로 맞춘 뒤의 비율). 0 이면 재정렬 안 함, 0.3 이면 15곳 중 1~2곳 정도 바뀜
+  # '결제 0 = 영업 안 함'을 믿을 이용건수 구간의 하한. 4 면 1~4 구간(결제 상위 75%)만 믿고
+  # 5·6 구간은 0 을 '모름'으로 봐서 빼지 않는다. 비중이 한 달치 표본이라 결제가 적은 가게는
+  # 우연히 0 이 되기 때문이다(6 구간은 그 0 의 79%가 실제로는 영업하는 날이었다).
+  trust_volume_bands: 4
 
 mapbox:
   mapbox_token: "pk.eyJ1IjoiZ2luYTI2MSIsImEiOiJjbTJmMnoydmswNG5qMmlwem5sZm42ZzZuIn0.TwUXGBwG-eBZUKeqDd0oEA"
