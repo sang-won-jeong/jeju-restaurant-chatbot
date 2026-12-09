@@ -680,9 +680,16 @@ elif st.session_state.page == 'next_page':
             object-fit: cover;  /* 이미지 비율 유지하면서 크기 조정 */
         }
         
-        /* User 아바타 이미지 */
-        div[data-testid="stChatMessage"] > img[alt="user avatar"] {
-            order: 1;
+        /* 사용자 메시지는 오른쪽에 (아바타도 오른쪽 끝)
+           예전엔 img[alt="user avatar"] 로 찾았는데 지금 Streamlit 은 alt 가 비어 있어
+           안 맞았다. 말풍선의 aria-label 로 사용자 메시지 줄을 찾는다. */
+        div[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) {
+            flex-direction: row-reverse;
+        }
+        div[data-testid="stChatMessageContent"][aria-label="Chat message from user"] {
+            flex: 0 1 auto;
+            max-width: 75%;
+            margin-left: auto !important;
         }
         
         div[data-testid="stChatMessage"] {
