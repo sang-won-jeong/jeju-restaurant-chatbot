@@ -1,5 +1,6 @@
 # 2026 환경용 의존성 (원본 requirements.txt는 2024-09 pip freeze라 Python 3.13에서 설치 불가)
-streamlit
+# 화면 CSS 를 1.68 의 위젯 구조에 맞춰 고쳤고, 스피너 경과 시간(show_time)도 1.43+ 기능이라 하한을 둔다
+streamlit>=1.68
 folium
 streamlit-folium
 google-genai

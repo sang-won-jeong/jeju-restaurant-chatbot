@@ -134,14 +134,21 @@ if st.session_state.page == 'main':
             background-size: cover; /* 이미지 크기를 전체 영역에 맞춤 */
             background-position: center;
             height: 470px; /* 배너의 높이 설정 */
-            width: 100vw; /* 페이지의 전체 너비를 사용 */
-            margin-left: calc(-50vw + 50%); /* 페이지 중앙 정렬 후 왼쪽으로 이동 */
+            width: calc(100vw + 40px); /* 페이지 전체 너비 + 양옆 여유 */
+            margin-left: calc(-50vw + 50% - 20px); /* 가운데 정렬 후 왼쪽 끝까지 */
             display: flex;
             align-items: center;
             justify-content: center;
             color: white;
             z-index: 1;
             flex-direction: column; /* 세로 방향 정렬을 위한 추가 */
+        }
+        /* 100vw 는 스크롤바 폭까지 계산이 섞여 배너 왼쪽 끝에 크림색 틈이 몇 px 보였다.
+           배너를 양옆으로 조금 더 넓혀 화면 끝까지 덮고, 넘친 부분은 가로 스크롤 없이 잘라낸다. */
+        [data-testid="stMain"] { overflow-x: hidden; }
+        /* 첫 화면 상단 바는 배너와 같은 흰색으로 (크림색 띠가 배너 위에 떠 보였다) */
+        header[data-testid="stHeader"] {
+            background-color: #ffffff;
         }
 
         /* 배너 텍스트 스타일 */
@@ -952,7 +959,8 @@ elif st.session_state.page == 'next_page':
                     # (Step 2) 2번 질문일 경우 (추천형 질문)
                     # 분류 결과 맨 앞의 숫자로 판단한다. "1", "1번", " 1\n..." 모두 처리하고,
                     # 숫자가 없으면 추천형(2)으로 보낸다. (int(which_csv[0]) 은 "이 질문은 2" 같은 답에서 멈췄다)
-                    m = re.match(r"\s*([12])", which_csv)
+                    # 앞에 붙는 마크다운 기호(**1**, # 1, > 1, `1`)도 건너뛴다
+                    m = re.match(r"[\s*#>`'\"]*([12])", which_csv)
                     route = int(m.group(1)) if m else 2
                     if route == 2:
                         # (2-1) 고정질문 (방문지역, 방문목적) 기준으로 필터링
