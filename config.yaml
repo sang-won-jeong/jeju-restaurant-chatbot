@@ -24,15 +24,20 @@ faiss:
   # 기존(패딩 포함 평균): embeddings/archive/updated_text2_kakao_restaurant_embeddings.npy
 
 model:
-  # 2026-12-07 기준 flash 계열 전반이 503(혼잡)을 자주 낸다. 3.8 / 3.7 은 전부 실패했고
-  # 3.5 는 응답하다 말다 한다. 데모 전에 아래 후보를 한 번씩 돌려보고 되는 것으로 바꾼다.
+  # ⚠ 무료 등급은 "모델 한 개당 하루 20회"다 (quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier).
+  #   질문 하나에 LLM 을 2~3번 부르므로, 한 모델로는 질문 7~10개면 그날 치가 끝난다.
+  #   한도를 넘기면 429 가 나고 아래 후보로 자동으로 넘어가는데, 후보까지 다 쓰면 답이 비거나
+  #   약한 모델이 답해서 "조건에 맞는 식당을 찾지 못했어요" 같은 답이 늘어난다.
+  #   그래서 후보를 넉넉히 둔다 — 후보가 많을수록 그날 쓸 수 있는 총 횟수가 늘어난다.
   name: "gemini-3.5-flash"
   # name 이 혼잡(503)·한도(429)·없는 모델(404)로 실패하면 아래 순서대로 자동으로 다시 시도한다.
-  # 2026-12-09 실측(models.list 에 떠도 실제로 호출해 봐야 안다):
-  #   3.6-flash 7.0초 ✓ · 3.5-flash-lite 1.9초 ✓ · 3.1-flash-lite 6.3초 ✓
-  #   3.7-flash 104초 / 3.8-flash 141초 — 되지만 너무 느려 데모에 못 쓴다
-  #   2.5-flash · 2.5-flash-lite — 404 "no longer available to new users" (목록에는 보이지만 죽었다)
-  fallback_names: ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+  # 2026-12-10 실측 (models.list 에 떠도 실제로 호출해 봐야 안다):
+  #   3.5-flash-lite 0.5초 ✓ · 3.1-flash-lite 0.9초 ✓ · 4-hydrogen 5.2초 ✓ · 3.8-flash 9.7초 ✓
+  #   3.7-flash 45.5초 ✓ — 되지만 느려서 맨 뒤
+  #   3.5-flash · 3.6-flash · 4-neon — 429 (그날 20회를 이미 씀. 몇 시간 뒤 풀린다)
+  #   2.5-flash · 2.5-pro — 404 "no longer available to new users" (목록에는 보이지만 죽었다)
+  fallback_names: ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+                   "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-neon", "gemini-3.7-flash"]
   embedding_model_name: "jhgan/ko-sroberta-multitask" # Example embedding model
 
 card_stats:
