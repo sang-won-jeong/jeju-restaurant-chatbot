@@ -155,22 +155,18 @@ if st.session_state.page == 'main':
 
         .full-width-banner {
             position: relative;
-            background-image: url(__IMG_BANNER__);
-            background-size: cover; /* 이미지 크기를 전체 영역에 맞춤 */
-            background-position: center;
-            /* 높이를 470px 로 고정하면 넓은 화면에서 이미지가 가로에 맞춰 커지면서 위아래가 잘려
-               귤 캐릭터 머리가 잘렸다. 이미지 비율(4536×1722)을 그대로 따르게 한다. */
-            height: auto;
-            aspect-ratio: 4536 / 1722;
-            min-height: 380px;
             width: calc(100vw + 40px); /* 페이지 전체 너비 + 양옆 여유 */
             margin-left: calc(-50vw + 50% - 20px); /* 가운데 정렬 후 왼쪽 끝까지 */
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
+            line-height: 0;
             z-index: 1;
-            flex-direction: column; /* 세로 방향 정렬을 위한 추가 */
+        }
+        /* 배너를 배경 이미지(background-size: cover)로 깔면 상자 크기와 이미지 비율이 어긋날 때
+           위아래가 잘려 귤 머리가 잘렸다(브라우저·화면 크기에 따라 다름).
+           <img> 로 넣고 너비만 맞추면 높이는 이미지 비율대로 정해져 어떤 화면에서도 잘리지 않는다. */
+        .full-width-banner img {
+            display: block;
+            width: 100%;
+            height: auto;
         }
         /* 100vw 는 스크롤바 폭까지 계산이 섞여 배너 왼쪽 끝에 크림색 틈이 몇 px 보였다.
            배너를 양옆으로 조금 더 넓혀 화면 끝까지 덮고, 넘친 부분은 가로 스크롤 없이 잘라낸다. */
@@ -453,8 +449,7 @@ if st.session_state.page == 'main':
         
         
         </style>
-        """.replace("__IMG_BANNER__", _local_img("banner.png"))
-           .replace("__IMG_BOX1__", _local_img("box1.png"))
+        """.replace("__IMG_BOX1__", _local_img("box1.png"))
            .replace("__IMG_BOX2__", _local_img("box2.png")),
         unsafe_allow_html=True
     )
@@ -463,7 +458,7 @@ if st.session_state.page == 'main':
     st.markdown(
         """
         <div class="full-width-banner">
-            <h1></h1>
+            <img src="__IMG_BANNER__" alt="Welcome to JeJu">
         </div>
         <div class="centered-text">
             반갑습니다. 오늘 어떤 하루를 보내고 계신가요?
@@ -474,7 +469,7 @@ if st.session_state.page == 'main':
         <div class="centered-subtext last">
             추천을 위해 몇 가지 질문에 답해주세요.
         </div>
-        """,
+        """.replace("__IMG_BANNER__", _local_img("banner.png")),
         unsafe_allow_html=True
     )
 
