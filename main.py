@@ -194,31 +194,56 @@ if st.session_state.page == 'main':
             border: none; /* 검은 테두리 없애기 */
         }
 
-        .full-width-banner {
+        /* ── 상단 로고 영역 ──────────────────────────────────────
+           예전엔 가로로 긴 배너 이미지(4536×1722) 전체를 깔았다. 그 이미지는 대부분이 여백이라
+           화면에 맞추면 귤이 작아졌고, 줄인 배너(1~3단계)에서는 이미지 아래쪽의 크림색 곡선이
+           로고 밑에 의미 없는 칸처럼 붙어 보였다. 귤과 글자만 잘라낸 banner_logo.png 를 쓰고,
+           곡선은 CSS 로 그린다. 위쪽 여백(padding-top)을 상단 바 높이보다 크게 두어
+           오른쪽 위 메뉴(⋮) 줄에 로고가 가려지지 않게 한다. */
+        .hero {
             position: relative;
-            width: calc(100vw + 40px); /* 페이지 전체 너비 + 양옆 여유 */
-            margin-left: calc(-50vw + 50% - 20px); /* 가운데 정렬 후 왼쪽 끝까지 */
-            line-height: 0;
-            z-index: 1;
-        }
-        /* 배너를 배경 이미지(background-size: cover)로 깔면 상자 크기와 이미지 비율이 어긋날 때
-           위아래가 잘려 귤 머리가 잘렸다(브라우저·화면 크기에 따라 다름).
-           <img> 로 넣고 너비만 맞추면 높이는 이미지 비율대로 정해져 어떤 화면에서도 잘리지 않는다. */
-        .full-width-banner img {
-            display: block;
-            width: 100%;
-            height: auto;
-        }
-        /* 1단계부터는 배너를 줄여 질문이 화면 위쪽에 오게 한다. <img> 라 높이만 묶고
-           가운데로 모으면 비율은 그대로여서 여기서도 잘리지 않는다. */
-        .full-width-banner.compact {
+            width: calc(100vw + 40px);
+            margin-left: calc(-50vw + 50% - 20px);
             background-color: #ffffff;
-            padding: 8px 0;
+            text-align: center;
+            line-height: 0;
+            padding: 84px 0 110px 0;     /* 아래 110px 중 60px 은 곡선 자리 */
         }
-        .full-width-banner.compact img {
+        .hero img {
+            display: inline-block;
+            height: clamp(220px, 36vh, 340px);
             width: auto;
-            max-height: 110px;
-            margin: 0 auto;
+        }
+        /* 크림색 영역이 둥근 모서리로 올라오는 곡선 */
+        .hero::after {
+            content: "";
+            position: absolute;
+            left: 0; right: 0; bottom: 0;
+            height: 60px;
+            background-color: #ffefcc;
+            border-radius: 60px 60px 0 0;
+        }
+        /* 1~3단계: 로고만 작게, 곡선 없이 */
+        .hero.compact {
+            padding: 68px 0 14px 0;
+        }
+        .hero.compact img {
+            height: 130px;
+        }
+        .hero.compact::after {
+            display: none;
+        }
+        /* '시작하기' 버튼은 안내 문구 아래 가운데에 */
+        .st-key-start_btn [data-testid="stButton"] {
+            justify-content: center !important;
+            padding-right: 0 !important;
+            margin: 36px 0 0 0 !important;
+        }
+        .st-key-start_btn [data-testid="stButton"] button {
+            height: 46px !important;
+            padding: 0 36px !important;
+            border-radius: 23px !important;
+            font-size: 1.05em;
         }
         .step-indicator {
             text-align: center;
@@ -235,13 +260,6 @@ if st.session_state.page == 'main':
             background-color: #ffffff;
         }
 
-        /* 배너 텍스트 스타일 */
-        .full-width-banner h1 {
-            font-size: 3em;
-            margin: 0;
-            color: white;
-            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5); /* 텍스트에 그림자 추가 */
-        }
 
         /* 배경 큰 글씨 */
         .centered-text {
@@ -262,7 +280,7 @@ if st.session_state.page == 'main':
 
         .centered-subtext.last {
             margin-top: -10px;
-            margin-bottom: -20px; /* 마지막 텍스트와 박스 사이의 간격을 추가 */
+            margin-bottom: 0;   /* 예전 -20px 은 아래 박스와 붙이려던 값. 지금은 '시작하기' 버튼과 겹쳐서 0 */
         }
         
         .centered-subtext.first {
@@ -516,10 +534,10 @@ if st.session_state.page == 'main':
     # HTML for the full-width banner and the centered texts below it
     st.markdown(
         f"""
-        <div class="full-width-banner{'' if st.session_state.step == 0 else ' compact'}">
-            <img src="__IMG_BANNER__" alt="Welcome to JeJu">
+        <div class="hero{'' if st.session_state.step == 0 else ' compact'}">
+            <img src="__IMG_LOGO__" alt="Welcome to JeJu">
         </div>
-        """.replace("__IMG_BANNER__", _local_img("banner.png")),
+        """.replace("__IMG_LOGO__", _local_img("banner_logo.png")),
         unsafe_allow_html=True
     )
 
@@ -538,8 +556,7 @@ if st.session_state.page == 'main':
             """,
             unsafe_allow_html=True
         )
-        _, mid, _ = st.columns([1, 1, 1])
-        with mid:
+        with st.container(key="start_btn"):
             st.button("시작하기 ⇨", on_click=go_step, args=(1,), key="go1")
     else:
         st.markdown(
@@ -1003,6 +1020,16 @@ elif st.session_state.page == 'next_page':
             top: 150px;
             left: 20px;
             width: 250px;
+        }
+        /* 고정 질문 칸은 화면 왼쪽(20~270px)에 떠 있다. 브라우저 폭이 좁아지면 가운데 정렬된
+           채팅 영역이 왼쪽으로 와서 그 칸과 겹쳤다. 겹칠 폭에서는 채팅 영역을 칸 오른쪽으로 민다. */
+        @media (max-width: 1320px) {
+            [data-testid="stMainBlockContainer"],
+            [data-testid="stBottomBlockContainer"] {
+                margin-left: 290px !important;
+                margin-right: 16px !important;
+                max-width: calc(100vw - 320px) !important;
+            }
         }
         .st-emotion-cache-1h9usn1 {
             border-style: none;
