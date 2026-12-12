@@ -4,11 +4,13 @@
 호출 형태가 달라지므로 generate() 하나로 감싸서 나머지 파일이 SDK를 몰라도 되게 한다.
 """
 import os
+import time
 
 import pandas as pd
 import torch
 import yaml
 from google import genai
+from google.genai import types
 from transformers import AutoModel, AutoTokenizer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +36,33 @@ def llm_available() -> bool:
     return _client is not None
 
 
+# 한 번 한도(429)·없는 모델(404)로 실패한 모델은 이 프로세스에서 다시 부르지 않는다.
+# 무료 등급의 하루 한도는 몇 시간 뒤에나 풀리는데, 지금까지는 질문마다 같은 모델을 다시 부르고
+# 또 429를 받았다. 질문 하나에 LLM 을 2~3번 부르니 헛된 왕복이 그만큼 쌓여,
+# 한도를 쓴 날에는 "답변을 찾고 있어요"가 1분 가까이 걸렸다.
+_DEAD: dict[str, str] = {}
+
+# 1차로 돌 때의 한 모델당 제한 시간. 후보 중 gemini-3.7-flash 는 되기는 하지만 45초가 걸려서
+# 빠른 후보가 남아 있는데 그쪽에서 기다리면 손해다.
+TIMEOUT_MS = 20_000
+# 다만 느린 모델이 유일한 생존자일 수도 있다. 1차에서 아무도 답하지 못하고 시간만 초과한
+# 모델이 있으면, 답이 없는 것보다는 느린 답이 나으므로 그 모델들만 길게 다시 기다린다.
+SLOW_TIMEOUT_MS = 90_000
+
+
+def _ask(name: str, prompt: str, timeout_ms: int) -> str:
+    resp = _client.models.generate_content(
+        model=name, contents=prompt,
+        config=types.GenerateContentConfig(
+            http_options=types.HttpOptions(timeout=timeout_ms)),
+    )
+    return (getattr(resp, "text", None) or "").strip()
+
+
+def _is_timeout(e: Exception) -> bool:
+    return "imeout" in type(e).__name__ or "imeout" in str(e)
+
+
 def generate(prompt: str) -> str:
     """LLM 한 번 호출하고 본문만 돌려준다.
 
@@ -46,22 +75,63 @@ def generate(prompt: str) -> str:
             "https://aistudio.google.com/apikey 에서 발급받아 아래처럼 설정하세요.\n"
             '  export GOOGLE_API_KEY="..."'
         )
-    # 서버 혼잡(503)·한도(429)·없는 모델(404)이면 config.yaml 의 예비 모델로 차례로 다시 시도한다.
+    # 서버 혼잡(503)·한도(429)·없는 모델(404)·시간 초과면 config.yaml 의 예비 모델로 차례로 시도한다.
     # 키 오류(400/403)는 모델을 바꿔도 같으므로 바로 올린다.
-    last_err = None
-    for name in [model_name] + list(config["model"].get("fallback_names") or []):
+    chain = [model_name] + list(config["model"].get("fallback_names") or [])
+    last_err, timed_out, got_empty = None, [], False
+    for name in chain:
+        if name in _DEAD:
+            continue
+        t0 = time.perf_counter()
         try:
-            resp = _client.models.generate_content(model=name, contents=prompt)
-            if name != model_name:
-                print(f"[generate] {model_name} 대신 {name} 로 응답")
-            return (getattr(resp, "text", None) or "").strip()
-        except Exception as e:
-            msg = str(e)
-            if any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND")):
-                print(f"[generate] {name} 실패({type(e).__name__}), 다음 후보 시도")
-                last_err = e
+            out = _ask(name, prompt, TIMEOUT_MS)
+            # 응답이 비는 경우(차단되거나 모델이 과부하일 때)가 있다. 그대로 돌려주면 호출한 쪽이
+            # "추천에 필요한 정보가 부족해요" 같은 안내를 띄우는데, 질문이 멀쩡한데도 그렇게 보여서
+            # 사용자는 자기 질문이 잘못된 줄 안다. 빈 응답도 실패로 보고 다음 후보에게 물어본다.
+            if not out:
+                print(f"[generate] {name} 가 빈 응답({time.perf_counter() - t0:.1f}초), 다음 후보 시도")
+                got_empty = True
                 continue
-            raise
+            if name != model_name:
+                print(f"[generate] {model_name} 대신 {name} 로 응답 ({time.perf_counter() - t0:.1f}초)")
+            return out
+        except Exception as e:
+            took, msg = time.perf_counter() - t0, str(e)
+            if any(c in msg for c in ("429", "RESOURCE_EXHAUSTED")):
+                _DEAD[name] = "하루 한도 초과"
+            elif any(c in msg for c in ("404", "NOT_FOUND")):
+                _DEAD[name] = "없는 모델"
+            elif _is_timeout(e):
+                timed_out.append(name)
+            elif not any(c in msg for c in ("503", "UNAVAILABLE")):
+                raise                      # 키 오류 등은 모델을 바꿔도 같다
+            print(f"[generate] {name} 실패({_DEAD.get(name) or type(e).__name__}, {took:.1f}초)"
+                  f"{' — 이후 건너뜀' if name in _DEAD else ''}, 다음 후보 시도")
+            last_err = e
+
+    # 2차: 시간만 초과한 모델을 길게 다시 기다린다. 느린 답이 답 없는 것보다 낫다.
+    for name in timed_out:
+        print(f"[generate] 빠른 후보가 없어 {name} 를 {SLOW_TIMEOUT_MS // 1000}초까지 기다립니다")
+        t0 = time.perf_counter()
+        try:
+            out = _ask(name, prompt, SLOW_TIMEOUT_MS)
+            if not out:
+                got_empty = True
+                continue
+            print(f"[generate] {name} 로 응답 ({time.perf_counter() - t0:.1f}초)")
+            return out
+        except Exception as e:
+            print(f"[generate] {name} 재시도 실패({type(e).__name__}, {time.perf_counter() - t0:.1f}초)")
+            last_err = e
+
+    if got_empty:                          # 부를 수 있는 모델이 전부 빈 응답 — 호출한 쪽이 안내한다
+        return ""
+    if last_err is None:                   # 후보가 전부 _DEAD — 호출을 한 번도 못 해봤다
+        raise RuntimeError(
+            "부를 수 있는 모델이 없습니다. 오늘 쓸 수 있는 무료 한도를 다 썼습니다"
+            f" (한도 초과: {', '.join(k for k, v in _DEAD.items() if v == '하루 한도 초과') or '없음'}). "
+            "몇 시간 뒤 풀리거나, 다른 API 키를 쓰면 됩니다."
+        )
     raise last_err
 
 

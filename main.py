@@ -80,6 +80,11 @@ def llm_error_message(e: Exception) -> str:
         return "지금 AI 서버가 혼잡해요. 잠시 후 다시 질문해주세요."
     if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
         return "API 사용량 한도를 넘었어요. 잠시 후 다시 시도하거나 다른 키를 사용해주세요."
+    # service.config.generate 가 후보 모델을 전부 써 버렸을 때 올리는 오류.
+    # 일반 문구로 덮으면 터미널을 안 보는 사람은 원인을 모른다.
+    if "부를 수 있는 모델이 없습니다" in msg:
+        return ("오늘 쓸 수 있는 무료 API 한도를 다 썼어요. "
+                "몇 시간 뒤에 풀리거나, 다른 API 키로 바꿔 실행하면 됩니다.")
     return "답변을 만드는 중 문제가 생겼어요. 잠시 후 다시 질문해주세요."
 
 
