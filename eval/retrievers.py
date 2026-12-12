@@ -94,12 +94,22 @@ class EmbeddingRetriever(Retriever):
 
     미리 만들어 둔 임베딩을 L2 정규화해 내적으로 검색한다.
     정규화하면 내적이 곧 코사인이고, 원본 코드가 쓰던 L2 거리와 달리 벡터 길이에 휘둘리지 않는다.
+
+    대조군 D 는 **패딩 포함 평균**으로 만든 임베딩으로 고정한다. 예전에는 config.yaml 의
+    faiss.text2_embeddings 를 따라갔는데, 그 설정이 마스크 적용 임베딩으로 바뀐 뒤로는
+    D 와 E 가 같은 파일을 읽어 두 열의 점수가 완전히 같아졌다(D 0.399 vs E 0.467 비교가
+    사라진다). 대조군은 설정이 바뀌어도 움직이지 않아야 한다.
     """
     name = "D 임베딩"
+    DEFAULT_EMB = os.path.join("embeddings", "archive",
+                               "updated_text2_kakao_restaurant_embeddings.npy")
 
     def __init__(self, emb_path=None, model_name=None, name=None):
         cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml")))
-        emb_path = emb_path or os.path.join(ROOT, cfg["faiss"]["text2_embeddings"])
+        emb_path = emb_path or os.path.join(ROOT, self.DEFAULT_EMB)
+        if not os.path.exists(emb_path):     # 보관 파일이 없으면 설정값으로 (경고와 함께)
+            emb_path = os.path.join(ROOT, cfg["faiss"]["text2_embeddings"])
+            print(f"  ⚠ 대조군 D 의 수정 전 임베딩이 없어 설정값을 씁니다 → {emb_path}")
         self.model_name = model_name or cfg["model"]["embedding_model_name"]
         if name:
             self.name = name

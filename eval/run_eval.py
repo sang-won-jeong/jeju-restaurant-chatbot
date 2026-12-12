@@ -43,12 +43,19 @@ def main():
     if not args.skip_emb:
         retrievers.append(EmbeddingRetriever())
         if args.with_remade:
-            remade = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                  "modules", "text2_masked_mean_normalized.npy")
-            if os.path.exists(remade):
-                retrievers.append(EmbeddingRetriever(emb_path=remade, name="E 임베딩(재생성)"))
+            # 재생성 임베딩은 embeddings/ 에 있다. 예전 경로(modules/)도 같이 본다.
+            # 한쪽만 보면 파일이 있는데도 "없어 건너뜀"으로 지나가고, 비교군 E 가 결과에서
+            # 조용히 빠진다 (nDCG@5 0.399 → 0.467 이 E 의 수치다).
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            found = next((c for c in
+                          (os.path.join(root, d, "text2_masked_mean_normalized.npy")
+                           for d in ("embeddings", "modules"))
+                          if os.path.exists(c)), None)
+            if found:
+                retrievers.append(EmbeddingRetriever(emb_path=found, name="E 임베딩(재생성)"))
             else:
-                print(f"  (재생성 임베딩이 없어 건너뜀: {remade})")
+                print("  (재생성 임베딩이 없어 건너뜀: embeddings/ · modules/ 둘 다 없음. "
+                      "eval/build_embeddings.py 로 만듭니다)")
     print(f"색인 준비 {time.time() - t0:.1f}초\n")
 
     rng = np.random.default_rng(SEED)
