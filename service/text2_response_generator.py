@@ -113,14 +113,14 @@ def text2faiss(user_input, df, top_k=15, with_scores=False):
 
 
 def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=None):
-    """상위 후보를 LLM 에 넣어 최대 3곳을 선별하고 리뷰 근거를 요약해 추천한다."""
+    """상위 후보를 LLM 에 넣어 최대 3곳을 선별하고 깔끔한 형식으로 추천한다."""
     if len(top_15_restaurants) == 0:
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
 
     card_notes = card_notes or {}
     quotes = pick_quotes(user_input, top_15_restaurants)
 
-    # 1. 후보 목록 구조화 (리뷰는 요약 근거용으로만 제공)
+    # 1. 후보 목록 구조화 (리뷰는 내부 요약 근거용으로만 제공)
     candidate_blocks = []
     for idx, (i, r) in enumerate(top_15_restaurants.iterrows(), 1):
         lines = [
@@ -131,21 +131,21 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if i in card_notes and card_notes[i]:
             lines.append(f"- 방문객 통계: {card_notes[i]}")
         for q in quotes.get(i, []):
-            lines.append(f"- 참고 리뷰(요약 근거용): {q}")
+            lines.append(f"- 내부 참고용 리뷰: {q}")
         candidate_blocks.append("\n".join(lines))
 
     all_descriptions = "\n\n".join(candidate_blocks)
 
     # 2. 세부 규칙 조립
     quote_rule = (
-        "- **리뷰 요약 규칙 (직접 인용 금지):** '참고 리뷰'는 식당의 실제 분위기와 장단점을 파악하기 위한 내부 근거 자료다. "
-        "최종 답변에는 **리뷰 원문을 따옴표(\"\")로 인용하거나 문장을 그대로 옮겨 적지 말고, '관련 리뷰:' 항목도 따로 만들지 마라.** "
-        "대신 리뷰와 속성 요약에서 확인된 실제 장점을 너의 문장으로 자연스럽게 녹여 추천 이유를 요약하라. "
-        "리뷰에 불만·불편 내용이 섞여 있다면 그 식당은 추천에서 제외하라.\n"
+        "- **리뷰 출력 절대 금지:** '내부 참고용 리뷰'는 가게 성격을 파악하기 위한 배경 정보일 뿐이다. "
+        "최종 답변에는 **리뷰 원문, 따옴표(\"\"), '관련 리뷰', '방문자 리뷰', '~라는 후기가 있어요' 같은 표현을 일절 쓰지 마라.** "
+        "오직 가게의 분위기·메뉴·장점만 자연스러운 설명 문장으로 요약하라. "
+        "참고 리뷰에 불만·위생·불친절 내용이 있다면 그 식당은 추천에서 제외하라.\n"
     ) if quotes else ""
 
     card_rule = (
-        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 추천 이유에 자연스럽게 반영하라.\n"
+        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 추천 이유 문장에 자연스럽게 녹여라.\n"
     ) if any(card_notes.values()) else ""
 
     history = _history()
@@ -155,32 +155,38 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if conversation_history.strip() else ""
     )
 
-    # 3. 프롬프트 본문
+    # 3. 프롬프트 본문 (가게명 크게 + 정돈된 순서)
     messages = (
         f"{history_block}"
         "<role>\n"
-        "너는 사용자의 상황과 취향에 맞춰 제주도 식당을 선별하고, 실제 리뷰와 속성 데이터를 근거로 핵심 장점을 요약해 주는 맛집 큐레이터야.\n"
+        "너는 사용자의 기분과 상황에 맞춰 제주도 식당을 선별해 주는 다정하고 센스 있는 맛집 큐레이터야.\n"
         "</role>\n\n"
         "<rules>\n"
         "1. **후보 한정:** 반드시 <candidates> 목록 안에 있는 식당 중에서만 중복 없이 고른다.\n"
         "2. **품질 필터링:** 속성 요약에서 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 사용자가 따로 원하지 않는 한 제외하라.\n"
         "3. **최대 3곳 추천 및 사실 기반 매칭:**\n"
         "   - 후보 중 사용자 요청의 의도에 실제로 부합하는 곳만 **최대 3곳(1~3곳)** 선별하라. 맞는 곳이 1~2곳뿐이면 억지로 3곳을 채우지 마라.\n"
-        "   - 각 식당의 속성 요약 및 참고 리뷰에 나타난 실제 성격과 모순되는 추천 이유를 지어내지 마라.\n"
-        "   - 만약 딱 맞는 곳이 단 한 곳도 없더라도 거절하지 말고, 현재 상황에 가장 무난한 차선책 1~2곳을 골라 실제 장점을 솔직하게 안내하라. (모든 후보가 '불만족·불결'인 경우에만 추천을 생략한다.)\n"
+        "   - 각 식당의 실제 성격과 모순되는 추천 이유(예: 시끌벅적한 곳을 조용하다고 포장)를 지어내지 마라.\n"
+        "   - 딱 맞는 곳이 단 한 곳도 없더라도 거절하지 말고, 현재 상황에 가장 무난한 차선책 1~2곳을 골라 실제 장점을 솔직하게 안내하라.\n"
         "4. **조건 우선순위:** <user_request>의 자연어 상황과 부가 조건(요일·시간대·인원 등)이 충돌하면 사용자가 직접 쓴 자연어 상황을 최우선으로 따르라.\n"
         f"{quote_rule}"
         f"{card_rule}"
-        "5. **출력 금지 사항:** 응답 첫머리에 '질문:', '응답:' 같은 말머리를 붙이지 말고, 리뷰 원문 직접 인용(따옴표 사용)을 절대 하지 마라.\n"
+        "5. **형식 엄수:** 아래 <output_instructions>에 지정된 항목과 순서 외에 불필요한 머리말('질문:', '응답:')이나 리뷰 인용 줄을 절대 추가하지 마라.\n"
         "</rules>\n\n"
         f"<candidates>\n{all_descriptions}\n</candidates>\n\n"
         f"<user_request>\n{user_input}\n</user_request>\n\n"
         "<output_instructions>\n"
-        "먼저 <screening> 태그 안에 후보별 탈락 사유(품질 불량, 부정 리뷰, 속성 모순)와 최종 선정(1~3곳) 근거를 3~4줄로 짧게 점검한 뒤, "
-        "</screening>을 닫고 사용자에게 보여줄 최종 추천 답변만 작성하라.\n\n"
-        "최종 추천은 공감하는 짧은 인사말과 함께 아래 형식으로만 깔끔하게 작성하라 (별도의 리뷰 인용 블록 추가 금지):\n"
-        "**1. 식당이름** (영업시간)\n"
-        "- 추천 이유 (속성 요약과 리뷰에서 파악된 분위기·메뉴·특징을 2~3문장으로 자연스럽게 요약)\n"
+        "먼저 <screening> 태그 안에 후보별 탈락 사유와 최종 선정(1~3곳) 근거를 3~4줄로 짧게 점검한 뒤 </screening>을 닫고, "
+        "사용자에게 보여줄 최종 답변만 작성하라.\n\n"
+        "최종 답변은 반드시 아래 순서와 마크다운 형식을 그대로 따라 작성하라:\n\n"
+        "(사용자의 기분이나 상황에 공감하는 짧은 인사 1문장)\n\n"
+        "---\n\n"
+        "### 1. 식당이름\n"
+        "- **영업시간:** 영업시간 정보\n"
+        "- **추천 이유:** 리뷰와 속성 데이터를 바탕으로 요약한 분위기·대표 메뉴·방문 팁 (2~3문장, 따옴표·리뷰 인용 없이 깔끔하게 서술)\n\n"
+        "### 2. 식당이름\n"
+        "- **영업시간:** 영업시간 정보\n"
+        "- **추천 이유:** ...\n"
         "</output_instructions>"
     )
 
@@ -189,7 +195,10 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if not response:
             return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
 
+        # 내부 검증용 <screening> 블록 제거
         response = re.sub(r"<screening>.*?</screening>\s*", "", response, flags=re.DOTALL).strip()
+        # 혹시라도 리뷰 인용 줄이 생성되면 한 번 더 차단
+        response = re.sub(r"\n\s*-\s*\*\*(?:관련|참고|방문자)\s*리뷰.*?\*\*.*", "", response)
         response = clean_text(response)
 
         history.append(f"질문: {user_input}")
