@@ -78,7 +78,7 @@ def pick_quotes(question: str, frame, k: int = QUOTES_PER_PLACE) -> dict:
 def _embeddings() -> np.ndarray:
     """정규화된 임베딩을 한 번만 읽어 둔다.
 
-    원본은 요청마다 .npy 를 다시 읽고 인덱스를 새로 만들었다. 21MB를 매번 읽는 셈이라 느리다.
+    요청마다 .npy 를 다시 읽고 인덱스를 새로 만들면 21MB 를 매번 읽는 셈이라 느리다.
     """
     global _EMB_CACHE
     if _EMB_CACHE is None:
@@ -91,7 +91,7 @@ def _embeddings() -> np.ndarray:
 def _history() -> list:
     """대화 기록은 사용자별로 따로 둔다.
 
-    원본은 모듈 전역 리스트에 쌓았다. Streamlit 은 한 프로세스를 모든 접속자가 공유하므로
+    모듈 전역 리스트에 쌓으면 안 된다. Streamlit 은 한 프로세스를 모든 접속자가 공유하므로
     다른 사람의 대화가 내 프롬프트에 섞여 들어가고, 기록이 무한히 늘어난다.
     """
     try:
@@ -117,9 +117,9 @@ def clean_text(text: str) -> str:
 def text2faiss(user_input, df, top_k=15, with_scores=False):
     """고정질문으로 걸러진 df 안에서 질의와 가까운 식당 상위 top_k 개.
 
-    df 의 인덱스 라벨을 임베딩 행 번호로 쓰므로, 원본 데이터가 0..N-1 인덱스여야 한다
+    df 의 인덱스 라벨을 임베딩 행 번호로 쓰므로, 적재한 데이터가 0..N-1 인덱스여야 한다
     (service/config.py 에서 reset_index 로 보장).
-    with_scores=True 면 코사인 유사도를 `_sim` 열로 붙여 돌려준다(카드 데이터 재정렬용).
+    with_scores=True 면 코사인 유사도를 `_sim` 열로 붙여 돌려준다.
     """
     emb = _embeddings()
     rows = np.asarray(df.index.tolist(), dtype=int)
@@ -172,7 +172,6 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
     quotes = pick_quotes(user_input, top_15_restaurants)
     all_descriptions = "\n\n".join(
         f"{r['restaurant_name']} / {r['text2']} (영업 시간: {r['business_hours']})"
-        + (f" [카드 결제 데이터: {card_notes[i]}]" if card_notes.get(i) else "")
         + "".join(f'\n  리뷰: "{q}"' for q in quotes.get(i, []))
         for i, r in top_15_restaurants.iterrows()
     )
@@ -191,11 +190,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         "불만을 추천 근거로 쓰지 마. 그 식당에 붙은 리뷰가 다 불만이면 인용을 생략하고, "
         "불만 내용이 질문 조건과 어긋나면 그 식당은 추천에서 빼. "
     ) if quotes else ""
-    card_rule = (
-        "식당 정보에 [카드 결제 데이터]가 있으면, 추천 이유 끝에 주 고객층을 "
-        "'카드 결제 데이터 기준'이라고 밝히고 짧게 덧붙여줘. "
-        "데이터가 없는 식당은 수치를 지어내지 마. "
-    ) if card_notes else ""
+    card_rule = ""
     # '기분이 안좋아' 처럼 기분만 적힌 질문에서 추천이 통째로 비는 일이 있었다.
     # 맞춰 볼 조건이 없는데 프롬프트에 "맞는 곳이 하나도 없으면 찾지 못했다고 답해라"는
     # 탈출구가 있어서, LLM 이 그쪽으로 빠져 빈손으로 답한 것이다. 문장을 덧붙여 말리는
@@ -228,7 +223,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         f"위는 각 식당의 이름과 정보야. 사용자가 '{user_input}'이라고 요청했을 때, "
         "이 목록에 있는 식당만 검토해서 추천할 식당 3곳을 골라줘. "
         "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘. "
-        # ↑ 예전에는 LLM 에 리뷰가 안 넘어가서 이 지시를 지킬 수 없었다. 이제 아래 quote_rule 과 함께
+        # ↑ 리뷰를 넘기지 않으면 이 지시를 지킬 수 없다. 아래 quote_rule 과 함께
         #   실제 리뷰 문장이 후보 설명에 붙는다.
         "종합 평가가 '불만족'·'실망'이거나 위생 상태가 '불결', 서비스가 '최악'인 식당은 "
         "사용자가 따로 원하지 않는 한 추천하지 마. "

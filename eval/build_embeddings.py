@@ -9,7 +9,7 @@
 기존 파일은 그대로 두고 새 파일을 쓴다 (둘을 비교하기 위함).
 
     .venv/bin/python eval/build_embeddings.py text2
-    .venv/bin/python eval/build_embeddings.py text1
+    .venv/bin/python eval/build_embeddings.py text2
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ MAXLEN = 512
 # 어떤 텍스트를 임베딩할지: (대상 이름, config 의 데이터 키, 텍스트 컬럼, 저장 파일명)
 TARGETS = {
     "text2": ("restaurant_info_data_csv", "text2", "text2_masked_mean_normalized.npy"),
-    "text1": ("restaurant_data_csv", "text", "text1_masked_mean_normalized.npy"),
 }
 
 
