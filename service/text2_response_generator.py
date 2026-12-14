@@ -14,11 +14,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EMB_CACHE = None
 MAX_HISTORY = 6          # 대화 기록은 최근 3턴(질문+응답)만 넣는다
 
-# ── 리뷰 추출 설정 (LLM 내부 판단용) ────────────────────────────────────────
+# ── 리뷰 추출 설정 (LLM 내부 요약 근거용) ──────────────────────────────────
 _DATE = re.compile(r"^\s*\d{4}\.\d{1,2}\.\d{1,2}\.?:?\s*")
 QUOTE_MIN = 15           # 이보다 짧으면 근거가 못 된다 ("맛있어요", "굿")
-QUOTE_CUT = 150          # 판단 정확도를 위해 문맥이 잘리지 않도록 150자까지 확보
-QUOTES_PER_PLACE = 3     # 직접 인용하지 않으므로 후보당 3개까지 참고용으로 제공
+QUOTE_CUT = 150          # 문맥 파악을 위해 150자까지 확보
+QUOTES_PER_PLACE = 3     # 직접 출력하지 않으므로 후보당 3개까지 참고용으로 제공
 
 
 def split_reviews(raw) -> list[str]:
@@ -120,7 +120,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
     card_notes = card_notes or {}
     quotes = pick_quotes(user_input, top_15_restaurants)
 
-    # 1. 후보 목록 구조화
+    # 1. 후보 목록 구조화 ('리뷰' 단어와 따옴표를 제거해 요약 근거 메모로만 전달)
     candidate_blocks = []
     for idx, (i, r) in enumerate(top_15_restaurants.iterrows(), 1):
         lines = [
@@ -130,19 +130,26 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         ]
         if i in card_notes and card_notes[i]:
             lines.append(f"- 방문객 통계: {card_notes[i]}")
-        for q in quotes.get(i, []):
-            lines.append(f"- 내부 참고용 리뷰: {q}")
+
+        raw_quotes = quotes.get(i, [])
+        if raw_quotes:
+            cleaned_notes = " / ".join(q.replace('"', "").replace("'", "") for q in raw_quotes)
+            lines.append(f"- 메뉴·분위기 참고 메모: {cleaned_notes}")
+
         candidate_blocks.append("\n".join(lines))
 
     all_descriptions = "\n\n".join(candidate_blocks)
 
-    quote_rule = (
-        "- **리뷰 직접 인용 금지:** '내부 참고용 리뷰'는 가게 분위기·메뉴를 파악하는 참고 자료로만 쓰고, "
-        "최종 답변에는 따옴표(\"\")나 '~라는 리뷰처럼' 같은 표현을 절대 쓰지 마라.\n"
+    # 2. 세부 규칙 조립
+    memo_rule = (
+        "- **참고 메모 요약 규칙 (직접 인용 금지):** '메뉴·분위기 참고 메모'는 가게의 실제 특징과 메뉴를 파악하는 내부 근거 자료다. "
+        "최종 답변에는 **따옴표(\"\")를 쓰거나 원문 문장을 그대로 옮겨 적지 말고, '~라는 리뷰/후기처럼' 같은 표현도 일절 사용하지 마라.** "
+        "오직 가게의 장점만 너의 자연스러운 문장으로 요약하라. "
+        "참고 메모에 위생 불량·불친절 등 심각한 불만이 있다면 그 식당은 추천에서 제외하라.\n"
     ) if quotes else ""
 
     card_rule = (
-        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 자연스럽게 반영하라.\n"
+        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 추천 이유 문장에 자연스럽게 반영하라.\n"
     ) if any(card_notes.values()) else ""
 
     history = _history()
@@ -152,31 +159,32 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if conversation_history.strip() else ""
     )
 
-    # 2. 거절 금지 & 차선책 강제 프롬프트
+    # 3. 거절 금지 + 최대 3곳 + 깔끔한 레이아웃 프롬프트
     messages = (
         f"{history_block}"
         "<role>\n"
-        "너는 어떤 까다로운 조건이 들어와도 주어진 후보 안에서 최선의 대안을 찾아내는 제주도 맛집 큐레이터야.\n"
+        "너는 어떤 까다로운 조건이 들어와도 주어진 후보 안에서 최선의 대안을 찾아내는 다정하고 센스 있는 제주도 맛집 큐레이터야.\n"
         "</role>\n\n"
         "<rules>\n"
-        "1. **거절 절대 금지 (최우선 규칙):** 후보 목록이 비어 있지 않은 한 **절대 '조건에 맞는 식당을 찾지 못했어요'라고 답하지 마라.** "
-        "완벽히 일치하는 곳이 없더라도 후보 중에서 기피 요소(예: 특정 음식 싫어함)와 최악의 위생·서비스만 제외하고, "
-        "**가장 무난하고 괜찮은 식당 1~3곳을 반드시 골라서 추천하라.**\n"
-        "2. **최대 3곳 추천:** 조건에 잘 맞는 곳이 1~2곳뿐이면 억지로 3곳을 채우지 말고 그 1~2곳만 추천하라. "
-        "만약 차선책을 추천할 때는 '요청하신 조건에 딱 맞는 곳은 부족하지만, 대신 편하게 방문하기 좋은 곳들을 골랐어요'처럼 솔직하게 안내하고 해당 가게의 실제 장점만 설명하라.\n"
-        "3. **사실 기반 매칭:** 가게의 실제 속성과 정반대되는 거짓 이유를 지어내지 마라.\n"
-        "4. **조건 우선순위:** <user_request>의 자연어 상황과 뒤에 붙은 부가 조건(요일·시간대·인원)이 충돌하면 자연어 상황을 우선하라.\n"
-        f"{quote_rule}"
+        "1. **후보 한정:** 반드시 <candidates> 목록 안에 있는 식당 중에서만 중복 없이 고른다.\n"
+        "2. **품질 필터링:** 속성 요약에서 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 사용자가 따로 원하지 않는 한 제외하라.\n"
+        "3. **거절 절대 금지 및 최대 3곳 추천:**\n"
+        "   - 후보 목록이 비어 있지 않은 한 **절대 '조건에 맞는 식당을 찾지 못했어요'라고 답하지 마라.**\n"
+        "   - 후보 중 사용자 요청에 실제로 부합하는 곳만 **최대 3곳(1~3곳)** 선별하라. 맞는 곳이 1~2곳뿐이면 억지로 3곳을 채우지 마라.\n"
+        "   - 만약 100% 일치하는 곳이 없더라도 기피 요소(예: 특정 음식 싫어함)만 제외한 뒤, 현재 상황에 가장 무난한 차선책 1~2곳을 골라 실제 장점을 솔직하게 안내하라.\n"
+        "4. **사실 기반 매칭:** 각 식당의 실제 성격과 정반대되는 거짓 추천 이유를 지어내지 마라.\n"
+        "5. **조건 우선순위:** <user_request>의 자연어 상황과 뒤에 붙은 부가 조건(요일·시간대·인원)이 충돌하면 사용자가 직접 쓴 자연어 상황을 최우선으로 따르라.\n"
+        f"{memo_rule}"
         f"{card_rule}"
-        "5. **레이아웃 엄수:** 반드시 아래 출력 예시처럼 **가게 이름 줄과 추천 이유 줄을 완전히 분리**해서 작성하라.\n"
+        "6. **레이아웃 엄수:** 절대 '식당이름은 ~한 곳입니다'처럼 한 문단으로 이어 쓰지 마라. 반드시 아래 출력 예시처럼 **가게 이름 줄과 영업시간, 추천 이유 줄을 완전히 분리**해서 작성하라.\n"
         "</rules>\n\n"
         f"<candidates>\n{all_descriptions}\n</candidates>\n\n"
         f"<user_request>\n{user_input}\n</user_request>\n\n"
         "<output_instructions>\n"
-        "먼저 <screening> 태그 안에 기피 음식·영업시간·분위기를 기준으로 후보를 3~4줄로 점검한 뒤 </screening>을 닫고, "
-        "사용자에게 보여줄 최종 답변만 아래 출력 예시와 똑같은 형식으로 작성하라.\n\n"
+        "먼저 <screening> 태그 안에 기피 요소·품질·분위기를 기준으로 후보를 3~4줄로 점검한 뒤 </screening>을 닫고, "
+        "사용자에게 보여줄 최종 답변만 아래 출력 예시와 똑같은 줄바꿈 구조로 작성하라.\n\n"
         "[출력 예시]\n"
-        "교수님과 함께 편안하게 식사하기 좋은 곳들로 골라보았어요.\n\n"
+        "상황에 맞춰 편안하게 방문하기 좋은 식당들을 골라보았어요.\n\n"
         "---\n\n"
         "### 1. 식당이름\n"
         "**영업시간:** 11:00 - 21:00\n\n"
@@ -184,7 +192,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         "---\n\n"
         "### 2. 식당이름\n"
         "**영업시간:** 12:00 - 22:00\n\n"
-        "다양한 구이류와 밑반찬이 잘 나오는 식당입니다. 좌석 간격이 여유로워 연구실 회식 자리로 무난하게 방문하기 좋습니다.\n"
+        "다양한 구이류와 밑반찬이 잘 나오는 식당입니다. 좌석 간격이 여유로워 여럿이 함께 방문하기에도 부담이 없습니다.\n"
         "</output_instructions>"
     )
 
@@ -193,7 +201,16 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if not response:
             return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
 
+        # 내부 검증용 <screening> 블록 제거
         response = re.sub(r"<screening>.*?</screening>\s*", "", response, flags=re.DOTALL).strip()
+
+        # 혹시라도 생성된 따옴표 리뷰 인용 패턴 강제 제거
+        response = re.sub(
+            r'["“]([^"”]+)["”](?:라는\s*리뷰처럼|이라는\s*리뷰처럼|는\s*후기처럼|라는\s*평처럼)?',
+            r"\1",
+            response,
+        )
+
         response = clean_text(response)
 
         # 거절성 답변이 히스토리에 쌓여 다음 턴을 오염시키는 것을 방지
