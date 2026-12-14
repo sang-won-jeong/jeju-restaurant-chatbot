@@ -155,98 +155,94 @@ def _has_condition(text: str) -> bool:
 
 
 def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=None):
-    """상위 후보를 LLM 에 넣어 3곳을 고르게 한다.
-
-    후보는 리뷰 '유사도'로만 뽑혀서, 질문과 비슷하지만 평이 나쁜 곳도 섞인다
-    (제주 식당 중 약 19%가 리뷰 요약의 종합 평가가 '불만족', 약 10%가 위생 '불결').
-    후보에서 아예 빼면 조건에 맞는 곳이 사라질 수 있어, LLM 이 고를 때 피하도록 지시한다.
-
-    card_notes: {후보 인덱스: "주 고객층 40대(31%)"} — 있으면 각 식당 설명 뒤에 붙이고
-    추천 이유에 근거로 쓰게 한다. 비거나 None 이면 원래 동작과 같다
-    (service/card_stats.describe 가 만든다).
-    """
     if len(top_15_restaurants) == 0:
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
 
     card_notes = card_notes or {}
     quotes = pick_quotes(user_input, top_15_restaurants)
-    all_descriptions = "\n\n".join(
-        f"{r['restaurant_name']} / {r['text2']} (영업 시간: {r['business_hours']})"
-        + "".join(f'\n  리뷰: "{q}"' for q in quotes.get(i, []))
-        for i, r in top_15_restaurants.iterrows()
-    )
-    # 리뷰가 붙은 후보가 있을 때만 규칙을 넣는다. 없는데 "리뷰를 인용해"라고 시키면
-    # 속성 라벨을 리뷰처럼 지어낼 수 있다.
-    #
-    # 인용 후보는 TF-IDF 어휘 일치로 고른다(pick_quotes). 어휘는 맞춰도 감성은 못 본다 —
-    # "조용한 곳" 질문에 '조용해야만하는 부담감 엄청남... 의자가 딱딱하고 불편함' 같은 불만
-    # 리뷰가 '조용' 때문에 뽑힌 사례가 있었다. 리뷰 중 9.8%가 부정 표현을 담고 있어
-    # 응답당 인용 30개 중 3개쯤이 이렇다. 감성 분류기를 따로 두지 않고 LLM 이 걸러내게 한다.
+
+    # 1. 후보 목록을 번호와 구조화된 항목으로 정리 (card_notes 포함)
+    candidate_blocks = []
+    for idx, (i, r) in enumerate(top_15_restaurants.iterrows(), 1):
+        lines = [
+            f"[{idx}] {r['restaurant_name']}",
+            f"- 요약: {r['text2']}",
+            f"- 영업시간: {r['business_hours']}",
+        ]
+        if i in card_notes and card_notes[i]:
+            lines.append(f"- 방문객 통계: {card_notes[i]}")
+        for q in quotes.get(i, []):
+            lines.append(f'- 실제 리뷰: "{q}"')
+        candidate_blocks.append("\n".join(lines))
+
+    all_descriptions = "\n\n".join(candidate_blocks)
+
+    # 2. 조건별 세부 규칙 조립
     quote_rule = (
-        "각 식당 아래 '리뷰:'로 붙은 문장은 손님이 실제로 쓴 리뷰야. 추천 이유에 그중 한두 개를 "
-        "따옴표로 그대로 따와서 근거로 보여줘. 붙어 있는 문장만 쓰고, 리뷰를 새로 지어내거나 "
-        "고쳐 쓰지 마. 리뷰가 안 붙은 식당은 인용 없이 설명해줘. "
-        "붙은 리뷰는 질문에 나온 낱말이 들어갔다는 이유로 고른 것이라 불만이 섞여 있을 수 있어. "
-        "불만을 추천 근거로 쓰지 마. 그 식당에 붙은 리뷰가 다 불만이면 인용을 생략하고, "
-        "불만 내용이 질문 조건과 어긋나면 그 식당은 추천에서 빼. "
+        "- **리뷰 인용 규칙:** 후보에 '실제 리뷰'가 있다면 추천 이유에 1~2개를 원문 그대로 따옴표로 인용해 근거로 제시하라. "
+        "없는 리뷰를 지어내거나 수정하지 마라. 단, 리뷰 내용이 불만·불편을 토로하는 부정적 문장이라면 절대 인용하지 말고, "
+        "해당 불만이 사용자 요청과 정면으로 충돌하면 그 식당은 탈락시켜라.\n"
     ) if quotes else ""
-    card_rule = ""
-    # '기분이 안좋아' 처럼 기분만 적힌 질문에서 추천이 통째로 비는 일이 있었다.
-    # 맞춰 볼 조건이 없는데 프롬프트에 "맞는 곳이 하나도 없으면 찾지 못했다고 답해라"는
-    # 탈출구가 있어서, LLM 이 그쪽으로 빠져 빈손으로 답한 것이다. 문장을 덧붙여 말리는
-    # 것으로는 안 돼서(탈출구가 그대로 남아 있으면 그쪽이 이긴다) 조건이 없는 질문에는
-    # 탈출구를 아예 빼고 분위기로 고르게 한다. 상황을 말로 설명하면 추천해 주는 것이
-    # 이 서비스의 핵심이라, 조건이 없다는 이유로 거절하면 안 된다.
+
+    card_rule = (
+        "- **방문객 통계 활용:** '방문객 통계'가 있는 식당은 연령대·방문 패턴 등 요청 상황과 어울릴 때 추천 근거로 자연스럽게 녹여라.\n"
+    ) if any(card_notes.values()) else ""
+
     match_rule = (
-        "단, 요청과 실제로 맞는 식당만 골라. 맞는 곳이 3곳보다 적으면 그 수만큼만 추천하고, "
-        "하나도 없으면 억지로 고르지 말고 '요청하신 조건에 맞는 식당을 찾지 못했어요'라고 답한 뒤 "
-        "조건을 바꿔보라고 짧게 안내해줘. "
+        "- **매칭 엄격도:** 사용자 요청(지역·메뉴·목적 등)에 실제로 부합하는 식당만 선별하라. "
+        "조건에 맞는 곳이 3곳 미만이면 맞는 곳만 추천하고, 0곳이면 억지로 고르지 말고 "
+        "'요청하신 조건에 맞는 식당을 찾지 못했어요'라고 답한 뒤 조건 완화를 안내하라.\n"
         if _has_condition(user_input) else
-        "질문에는 지역이나 메뉴 같은 조건 없이 기분과 상황만 적혀 있어. "
-        "그 기분에 어울리는 분위기의 곳으로 반드시 3곳을 골라줘. "
-        "조건이 없다는 이유로 추천을 거절하지 마. "
+        "- **분위기 기반 추천:** 지역이나 메뉴 지정 없이 기분·상황만 묘사된 요청이다. "
+        "거절하지 말고 현재 기분과 상황에 가장 잘 어울리는 분위기의 식당 3곳을 반드시 선정하라.\n"
     )
+
     history = _history()
     conversation_history = "\n".join(history[-MAX_HISTORY:])
+    history_block = (
+        f"<history>\n{conversation_history}\n</history>\n\n"
+        if conversation_history.strip() else ""
+    )
 
-    # 이전 대화를 아무 표시 없이 프롬프트 맨 앞에 붙이면, 모델이 그 "질문: / 응답:" 형식을
-    # 따라 해서 답 첫 줄에 "질문: ... 응답: ..." 이 그대로 나오는 일이 있었다. 구간을 묶고
-    # 참고용이라고 밝힌다.
-    history_block = (f"[이전 대화 — 참고용]\n{conversation_history}\n[이전 대화 끝]\n"
-                     if conversation_history.strip() else "")
-
+    # 3. 구조화된 프롬프트
     messages = (
         f"{history_block}"
-        "너는 사용자의 상황에 맞는 제주도 맛집을 추천하는 챗봇이야. "
-        "답에는 '질문:' '응답:' 같은 말머리를 붙이지 말고 추천 내용만 써. "
-        f"{all_descriptions}\n"
-        f"위는 각 식당의 이름과 정보야. 사용자가 '{user_input}'이라고 요청했을 때, "
-        "이 목록에 있는 식당만 검토해서 추천할 식당 3곳을 골라줘. "
-        "각 식당을 추천하는 이유도 리뷰 내용에 근거해 설명해줘. 추천 식당은 서로 겹치지 않게 해줘. "
-        # ↑ 리뷰를 넘기지 않으면 이 지시를 지킬 수 없다. 아래 quote_rule 과 함께
-        #   실제 리뷰 문장이 후보 설명에 붙는다.
-        "종합 평가가 '불만족'·'실망'이거나 위생 상태가 '불결', 서비스가 '최악'인 식당은 "
-        "사용자가 따로 원하지 않는 한 추천하지 마. "
+        "<role>\n"
+        "너는 사용자의 상황과 취향에 맞춰 제주도 식당을 정확하게 선별해 추천하는 전문가야.\n"
+        "</role>\n\n"
+        "<rules>\n"
+        "1. **후보 한정:** 반드시 <candidates> 목록 안에 있는 식당 중에서만 최대 3곳을 중복 없이 골라라.\n"
+        "2. **품질 필터링:** 요약 정보에서 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 사용자가 명시적으로 원하지 않는 한 무조건 제외하라.\n"
+        "3. **조건 우선순위:** <user_request>에 자연어 상황과 부가 조건(요일·시간대·인원 등)이 함께 들어올 때 둘이 충돌하면, 사용자가 직접 서술한 자연어 상황을 최우선으로 따르라. (예: '부모님이랑'이라고 적혀 있으면 '혼밥 추천' 근거는 배제)\n"
         f"{match_rule}"
-        # 사이드바 고정 입력(요일·시간대·인원)이 질문 뒤에 붙어 들어온다. 둘이 어긋날 때가 있어
-        # (인원 '혼자' + "부모님이랑 …") 코드에서 인원 모순은 걸러내지만(filter_fixed_inputs.
-        # member_words), 걸러내지 못한 표현이 남을 수 있으니 LLM 에도 우선순위를 알려 둔다.
-        "질문에 적힌 상황이 뒤에 붙은 조건과 어긋나면 질문에 적힌 쪽을 따라줘. 예를 들어 질문이 "
-        "'부모님이랑'인데 혼자 가기 좋다는 내용이 근거로 붙어 있으면 그 근거는 쓰지 말고, "
-        "그게 그 식당을 고른 유일한 이유였다면 다른 식당을 골라줘. "
-        f"{quote_rule}{card_rule}"
+        f"{quote_rule}"
+        f"{card_rule}"
+        "4. **출력 금지 사항:** 응답 첫머리에 '질문:', '응답:' 같은 말머리를 절대 붙이지 마라.\n"
+        "</rules>\n\n"
+        f"<candidates>\n{all_descriptions}\n</candidates>\n\n"
+        f"<user_request>\n{user_input}\n</user_request>\n\n"
+        "<output_instructions>\n"
+        "먼저 <screening> 태그 안에 후보별 탈락 사유(불만족/불결, 조건 불일치, 부정 리뷰)와 최종 선정 3곳의 근거를 3~4줄로 짧게 점검한 뒤, "
+        "</screening>을 닫고 사용자에게 보여줄 최종 추천 답변만 작성하라.\n\n"
+        "최종 추천은 각 식당마다 아래 형식을 따라 깔끔하게 작성하라:\n"
+        "**1. 식당이름** (영업시간)\n"
+        "- 추천 이유 및 리뷰 근거\n"
+        "</output_instructions>"
     )
 
     try:
         response = generate(messages)
         if not response:
             return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
+
+        # 내부 검증용 <screening> 블록 제거 후 사용자 출력만 남김
+        response = re.sub(r"<screening>.*?</screening>\s*", "", response, flags=re.DOTALL).strip()
         response = clean_text(response)
+
         history.append(f"질문: {user_input}")
         history.append(f"응답: {response}")
-        del history[:-MAX_HISTORY]           # 기록이 무한히 늘지 않게 자른다
+        del history[:-MAX_HISTORY]
         return response
     except Exception as e:
-        # API 오류(키·혼잡·한도)를 "정보 부족"으로 덮으면 원인을 알 수 없다. main.py 로 올린다.
         print(f"[recommend] {type(e).__name__}: {e}")
         raise
