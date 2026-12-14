@@ -120,7 +120,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
     card_notes = card_notes or {}
     quotes = pick_quotes(user_input, top_15_restaurants)
 
-    # 1. 후보 목록 구조화 (리뷰는 내부 요약 근거용으로만 제공)
+    # 1. 후보 목록 구조화
     candidate_blocks = []
     for idx, (i, r) in enumerate(top_15_restaurants.iterrows(), 1):
         lines = [
@@ -136,16 +136,13 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
 
     all_descriptions = "\n\n".join(candidate_blocks)
 
-    # 2. 세부 규칙 조립
     quote_rule = (
-        "- **리뷰 출력 절대 금지:** '내부 참고용 리뷰'는 가게 성격을 파악하기 위한 배경 정보일 뿐이다. "
-        "최종 답변에는 **리뷰 원문, 따옴표(\"\"), '관련 리뷰', '방문자 리뷰', '~라는 후기가 있어요' 같은 표현을 일절 쓰지 마라.** "
-        "오직 가게의 분위기·메뉴·장점만 자연스러운 설명 문장으로 요약하라. "
-        "참고 리뷰에 불만·위생·불친절 내용이 있다면 그 식당은 추천에서 제외하라.\n"
+        "- **리뷰 직접 인용 금지:** '내부 참고용 리뷰'는 가게 분위기·메뉴를 파악하는 참고 자료로만 쓰고, "
+        "최종 답변에는 따옴표(\"\")나 '~라는 리뷰처럼' 같은 표현을 절대 쓰지 마라.\n"
     ) if quotes else ""
 
     card_rule = (
-        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 추천 이유 문장에 자연스럽게 녹여라.\n"
+        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 자연스럽게 반영하라.\n"
     ) if any(card_notes.values()) else ""
 
     history = _history()
@@ -155,52 +152,56 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if conversation_history.strip() else ""
     )
 
-    # 3. 프롬프트 본문 (가게명 크게 + 정돈된 순서)
-  messages = (
+    # 2. 거절 금지 & 차선책 강제 프롬프트
+    messages = (
         f"{history_block}"
         "<role>\n"
-        "너는 사용자의 기분과 상황에 맞춰 제주도 식당을 선별해 주는 맛집 큐레이터야.\n"
+        "너는 어떤 까다로운 조건이 들어와도 주어진 후보 안에서 최선의 대안을 찾아내는 제주도 맛집 큐레이터야.\n"
         "</role>\n\n"
         "<rules>\n"
-        "1. **후보 한정:** 반드시 <candidates> 목록 안에 있는 식당 중에서만 중복 없이 최대 3곳(1~3곳)을 골라라. 맞는 곳이 1~2곳뿐이면 억지로 3곳을 채우지 마라.\n"
-        "2. **품질 필터링:** 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 제외하라.\n"
-        "3. **사실 기반 매칭:** 각 식당의 실제 성격과 모순되는 추천 이유를 지어내지 마라. 딱 맞는 곳이 없더라도 거절하지 말고 무난한 차선책 1~2곳의 실제 장점을 솔직하게 안내하라.\n"
-        "4. **리뷰 직접 인용 금지:** 참고 리뷰는 분위기·메뉴 파악용 배경 자료로만 쓰고, 최종 답변에는 따옴표(\"\")나 '~라는 리뷰처럼' 같은 표현을 절대 쓰지 마라.\n"
-        "5. **레이아웃 엄수:** 절대 '식당이름은 ~한 곳입니다'처럼 한 문단으로 이어 쓰지 마라. 반드시 아래 출력 예시처럼 **가게 이름 줄과 추천 이유 줄을 완전히 분리**해서 작성하라.\n"
+        "1. **거절 절대 금지 (최우선 규칙):** 후보 목록이 비어 있지 않은 한 **절대 '조건에 맞는 식당을 찾지 못했어요'라고 답하지 마라.** "
+        "완벽히 일치하는 곳이 없더라도 후보 중에서 기피 요소(예: 특정 음식 싫어함)와 최악의 위생·서비스만 제외하고, "
+        "**가장 무난하고 괜찮은 식당 1~3곳을 반드시 골라서 추천하라.**\n"
+        "2. **최대 3곳 추천:** 조건에 잘 맞는 곳이 1~2곳뿐이면 억지로 3곳을 채우지 말고 그 1~2곳만 추천하라. "
+        "만약 차선책을 추천할 때는 '요청하신 조건에 딱 맞는 곳은 부족하지만, 대신 편하게 방문하기 좋은 곳들을 골랐어요'처럼 솔직하게 안내하고 해당 가게의 실제 장점만 설명하라.\n"
+        "3. **사실 기반 매칭:** 가게의 실제 속성과 정반대되는 거짓 이유를 지어내지 마라.\n"
+        "4. **조건 우선순위:** <user_request>의 자연어 상황과 뒤에 붙은 부가 조건(요일·시간대·인원)이 충돌하면 자연어 상황을 우선하라.\n"
+        f"{quote_rule}"
+        f"{card_rule}"
+        "5. **레이아웃 엄수:** 반드시 아래 출력 예시처럼 **가게 이름 줄과 추천 이유 줄을 완전히 분리**해서 작성하라.\n"
         "</rules>\n\n"
         f"<candidates>\n{all_descriptions}\n</candidates>\n\n"
         f"<user_request>\n{user_input}\n</user_request>\n\n"
         "<output_instructions>\n"
-        "먼저 <screening> 태그 안에 후보별 탈락 사유와 최종 선정 근거를 짧게 점검한 뒤 </screening>을 닫고, "
-        "사용자에게 보여줄 최종 답변만 아래 출력 예시와 똑같은 줄바꿈 구조로 작성하라.\n\n"
+        "먼저 <screening> 태그 안에 기피 음식·영업시간·분위기를 기준으로 후보를 3~4줄로 점검한 뒤 </screening>을 닫고, "
+        "사용자에게 보여줄 최종 답변만 아래 출력 예시와 똑같은 형식으로 작성하라.\n\n"
         "[출력 예시]\n"
-        "상황에 딱 맞는 조용하고 편안한 식당들을 골라보았어요.\n\n"
+        "교수님과 함께 편안하게 식사하기 좋은 곳들로 골라보았어요.\n\n"
         "---\n\n"
         "### 1. 식당이름\n"
         "**영업시간:** 11:00 - 21:00\n\n"
-        "갈치조림이 대표 메뉴인 한식당으로, 공항과 가까워 이동이 편리합니다. 전체적으로 차분한 분위기라 여럿이 함께 조용히 대화하며 식사하기 좋습니다.\n\n"
+        "갈치조림과 정갈한 한식을 즐길 수 있는 곳으로, 회를 드시지 않아도 만족스럽게 식사할 수 있습니다. 매장이 깔끔하고 차분해 여럿이 대화 나누기 좋습니다.\n\n"
         "---\n\n"
         "### 2. 식당이름\n"
         "**영업시간:** 12:00 - 22:00\n\n"
-        "다양한 육류 메뉴와 정갈한 밑반찬이 잘 나오는 곳입니다. 매장 공간이 넉넉해 단체 회식 자리로도 부담 없이 방문할 수 있습니다.\n"
+        "다양한 구이류와 밑반찬이 잘 나오는 식당입니다. 좌석 간격이 여유로워 연구실 회식 자리로 무난하게 방문하기 좋습니다.\n"
         "</output_instructions>"
     )
-    
 
     try:
         response = generate(messages)
         if not response:
             return "추천에 필요한 정보가 부족해요. 다시 구체적으로 질문해주세요!"
 
-        # 내부 검증용 <screening> 블록 제거
         response = re.sub(r"<screening>.*?</screening>\s*", "", response, flags=re.DOTALL).strip()
-        # 혹시라도 리뷰 인용 줄이 생성되면 한 번 더 차단
-        response = re.sub(r"\n\s*-\s*\*\*(?:관련|참고|방문자)\s*리뷰.*?\*\*.*", "", response)
         response = clean_text(response)
 
-        history.append(f"질문: {user_input}")
-        history.append(f"응답: {response}")
-        del history[:-MAX_HISTORY]
+        # 거절성 답변이 히스토리에 쌓여 다음 턴을 오염시키는 것을 방지
+        if "찾지 못했어요" not in response:
+            history.append(f"질문: {user_input}")
+            history.append(f"응답: {response}")
+            del history[:-MAX_HISTORY]
+
         return response
     except Exception as e:
         print(f"[recommend] {type(e).__name__}: {e}")
