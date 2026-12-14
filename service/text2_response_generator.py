@@ -14,18 +14,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EMB_CACHE = None
 MAX_HISTORY = 6          # 대화 기록은 최근 3턴(질문+응답)만 넣는다
 
-# ── 추천 근거로 인용할 리뷰 고르기 ──────────────────────────────────────────
-# 지금까지 LLM 에 넘어가던 것은 text2(속성 요약)뿐이었다. 거기엔 "분위기: 편안함"처럼
-# 라벨만 있고 손님이 쓴 문장이 없는데도 프롬프트는 "리뷰 내용에 근거해 설명해줘"라고 시켰다.
-# 볼 수 없는 것을 근거로 대라고 시킨 셈이라, 추천 이유가 라벨을 말로 풀어쓴 것에 그쳤다.
-# 원문 리뷰 129,742건은 데이터에 있는데 서비스 경로가 한 번도 읽지 않았다.
-#
-# all_reviews 형식: '2024.08.16.: 리뷰내용 | 2023.08.29.: 리뷰내용'
-# 날짜 접두는 조각 54,809개 중 54,581개에 붙어 있다.
+# ── 리뷰 추출 설정 (LLM 내부 판단용) ────────────────────────────────────────
 _DATE = re.compile(r"^\s*\d{4}\.\d{1,2}\.\d{1,2}\.?:?\s*")
 QUOTE_MIN = 15           # 이보다 짧으면 근거가 못 된다 ("맛있어요", "굿")
-QUOTE_CUT = 120          # 프롬프트에 넣을 때 자르는 길이 (리뷰 중앙값 53자, 최대 1,876자)
-QUOTES_PER_PLACE = 2
+QUOTE_CUT = 150          # 판단 정확도를 위해 문맥이 잘리지 않도록 150자까지 확보
+QUOTES_PER_PLACE = 3     # 직접 인용하지 않으므로 후보당 3개까지 참고용으로 제공
 
 
 def split_reviews(raw) -> list[str]:
@@ -37,19 +30,7 @@ def split_reviews(raw) -> list[str]:
 
 
 def pick_quotes(question: str, frame, k: int = QUOTES_PER_PLACE) -> dict:
-    """후보마다 질문에 가까운 리뷰를 k개 고른다. {후보 인덱스: [리뷰, ...]}
-
-    유사도는 TF-IDF 문자 n-gram 코사인(강의 #2 벡터 공간 모델). 한국어는 띄어쓰기로 토큰이
-    잘 안 잡혀 문자 n-gram 을 쓴다 (eval/retrievers.py 의 대조군 B 와 같은 설정).
-
-    임베딩(#8)을 쓰지 않는 이유는 응답 속도다. 후보 15곳이면 리뷰가 수백 건이라 문장마다
-    모델을 돌리면 응답이 몇 초 더 걸린다. 가게를 고르는 검색은 임베딩이 맡고(0.467),
-    고른 가게 안에서 어느 문장을 인용할지만 TF-IDF 로 정한다.
-
-    IDF 는 후보들의 리뷰만으로 계산한다. 그래야 '맛있어요'처럼 어디에나 나오는 말의 가중치가
-    낮아지고, 질문에 걸리는 말('주차', '조용', '아이')이 높아진다. 요약문에는 거의 없던
-    이런 표현이 원문에는 있다 (주차 27.7%, 아이 19.1%, 점심 17.1%, 혼자 14.3% 의 가게).
-    """
+    """후보마다 질문에 가까운 리뷰를 k개 고른다. {후보 인덱스: [리뷰, ...]}"""
     if "all_reviews" not in frame.columns or len(frame) == 0:
         return {}
     per_place = {i: split_reviews(r) for i, r in frame["all_reviews"].items()}
@@ -75,11 +56,40 @@ def pick_quotes(question: str, frame, k: int = QUOTES_PER_PLACE) -> dict:
     return out
 
 
-def _embeddings() -> np.ndarray:
-    """정규화된 임베딩을 한 번만 읽어 둔다.
+# ── 검색용 쿼리 보정 (임베딩 & TF-IDF 오염 방지) ──────────────────────────
+# 대상 단어 뒤에 부정·이별 서술어가 따라오는 경우만 제거 (긍정 맥락은 유지)
+_NEGATION_TARGETS = re.compile(
+    r"(남자친구|여자친구|애인|연인|커플|데이트|단체|회식|아이|가족)(랑|와|과|은|는|이|가)?\s*.{0,6}?"
+    r"(헤어졌\S*|이별\S*|말고|빼고|제외\S*|아니라|싫\S*)"
+)
 
-    요청마다 .npy 를 다시 읽고 인덱스를 새로 만들면 21MB 를 매번 읽는 셈이라 느리다.
-    """
+_EMOTION_EXPANSION = [
+    (re.compile(r"헤어졌|이별|실연|차였"), "혼자 조용히 아늑한 분위기 차분한 혼밥 위로"),
+    (re.compile(r"우울|슬퍼|속상|눈물|울적|허전"), "아늑한 분위기 따뜻한 음식 힐링 조용한 혼밥"),
+    (re.compile(r"지쳐|힘들|스트레스|피곤|번아웃"), "편안한 분위기 조용한 힐링 맛있는 음식 기분전환"),
+    (re.compile(r"혼자\s*있|혼자\s*갈|혼자\s*먹|조용히\s*있"), "혼밥 1인 식사 조용한 아늑한 바테이블"),
+]
+
+
+def _normalize_search_query(user_input: str) -> str:
+    """임베딩 및 TF-IDF 검색 전에 부정어·감정 서술어를 공간/분위기 키워드로 변환한다."""
+    if not user_input:
+        return ""
+
+    q = _NEGATION_TARGETS.sub(" ", user_input)
+
+    expansions = [
+        keywords for pattern, keywords in _EMOTION_EXPANSION
+        if pattern.search(user_input)
+    ]
+    if expansions:
+        q = f"{q} {' '.join(expansions)}"
+
+    return re.sub(r"\s+", " ", q).strip()
+
+
+def _embeddings() -> np.ndarray:
+    """정규화된 임베딩을 한 번만 읽어 둔다."""
     global _EMB_CACHE
     if _EMB_CACHE is None:
         emb = np.load(os.path.join(ROOT, config["faiss"]["text2_embeddings"])).astype("float32")
@@ -89,11 +99,7 @@ def _embeddings() -> np.ndarray:
 
 
 def _history() -> list:
-    """대화 기록은 사용자별로 따로 둔다.
-
-    모듈 전역 리스트에 쌓으면 안 된다. Streamlit 은 한 프로세스를 모든 접속자가 공유하므로
-    다른 사람의 대화가 내 프롬프트에 섞여 들어가고, 기록이 무한히 늘어난다.
-    """
+    """대화 기록은 사용자별로 따로 둔다."""
     try:
         import streamlit as st
         return st.session_state.setdefault("multi_turn_context", [])
@@ -115,12 +121,7 @@ def clean_text(text: str) -> str:
 
 
 def text2faiss(user_input, df, top_k=15, with_scores=False):
-    """고정질문으로 걸러진 df 안에서 질의와 가까운 식당 상위 top_k 개.
-
-    df 의 인덱스 라벨을 임베딩 행 번호로 쓰므로, 적재한 데이터가 0..N-1 인덱스여야 한다
-    (service/config.py 에서 reset_index 로 보장).
-    with_scores=True 면 코사인 유사도를 `_sim` 열로 붙여 돌려준다.
-    """
+    """고정질문으로 걸러진 df 안에서 질의와 가까운 식당 상위 top_k 개."""
     emb = _embeddings()
     rows = np.asarray(df.index.tolist(), dtype=int)
     if len(rows) == 0:
@@ -132,22 +133,21 @@ def text2faiss(user_input, df, top_k=15, with_scores=False):
     index = faiss.IndexFlatIP(sub.shape[1])      # 정규화돼 있으므로 내적 = 코사인
     index.add(sub)
 
-    q = embed_text(user_input).reshape(1, -1).astype("float32")
+    search_query = _normalize_search_query(user_input)
+    q = embed_text(search_query).reshape(1, -1).astype("float32")
     sims, idx = index.search(q, min(top_k, len(rows)))
     out = df.iloc[idx[0]]
     return out.assign(_sim=sims[0]) if with_scores else out
 
 
-# 질문에 '맞춰 볼 조건'이 들어 있는가 — 지역·업종·메뉴·가게 특성 중 하나라도 있으면 있다고 본다.
-# 목록 방식이라 빠지는 말이 있을 수 있는데, 못 잡으면 분위기로 3곳을 고르는 쪽으로 가므로
-# 추천이 비는 일은 생기지 않는다.
 _CONDITION = re.compile(
     "제주시|서귀포|애월|한림|한경|조천|구좌|성산|표선|남원|안덕|대정|우도|중문|함덕|월정|협재|"
     "읍|면|동네|시내|근처|"
     "맛집|식당|카페|술집|횟집|고깃집|빵집|베이커리|디저트|브런치|"
     "흑돼지|고기|해산물|회|물회|갈치|성게|전복|국수|고기국수|해장|한식|중식|일식|양식|분식|"
     "초밥|파스타|피자|치킨|햄버거|커피|차|빵|케이크|술|막걸리|맥주|와인|밥|"
-    "주차|뷰|바다|오션|야경|노을|룸|예약|웨이팅|가성비|혼밥|포장|배달")
+    "주차|뷰|바다|오션|야경|노을|룸|예약|웨이팅|가성비|혼밥|포장|배달"
+)
 
 
 def _has_condition(text: str) -> bool:
@@ -155,37 +155,41 @@ def _has_condition(text: str) -> bool:
 
 
 def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=None):
+    """상위 후보를 LLM 에 넣어 3곳을 고르게 한다."""
     if len(top_15_restaurants) == 0:
         return "조건에 맞는 식당을 찾지 못했어요. 지역이나 조건을 조금 넓혀보시겠어요?"
 
     card_notes = card_notes or {}
-    quotes = pick_quotes(user_input, top_15_restaurants)
+    search_query = _normalize_search_query(user_input)
+    quotes = pick_quotes(search_query, top_15_restaurants)
 
-    # 1. 후보 목록을 번호와 구조화된 항목으로 정리 (card_notes 포함)
+    # 1. 후보 목록 구조화
     candidate_blocks = []
     for idx, (i, r) in enumerate(top_15_restaurants.iterrows(), 1):
         lines = [
             f"[{idx}] {r['restaurant_name']}",
-            f"- 요약: {r['text2']}",
+            f"- 속성 요약: {r['text2']}",
             f"- 영업시간: {r['business_hours']}",
         ]
         if i in card_notes and card_notes[i]:
             lines.append(f"- 방문객 통계: {card_notes[i]}")
         for q in quotes.get(i, []):
-            lines.append(f'- 실제 리뷰: "{q}"')
+            lines.append(f"- 참고용 리뷰: {q}")
         candidate_blocks.append("\n".join(lines))
 
     all_descriptions = "\n\n".join(candidate_blocks)
 
     # 2. 조건별 세부 규칙 조립
     quote_rule = (
-        "- **리뷰 인용 규칙:** 후보에 '실제 리뷰'가 있다면 추천 이유에 1~2개를 원문 그대로 따옴표로 인용해 근거로 제시하라. "
-        "없는 리뷰를 지어내거나 수정하지 마라. 단, 리뷰 내용이 불만·불편을 토로하는 부정적 문장이라면 절대 인용하지 말고, "
-        "해당 불만이 사용자 요청과 정면으로 충돌하면 그 식당은 탈락시켜라.\n"
+        "- **리뷰 활용 및 인용 금지 규칙:** 각 후보의 '참고용 리뷰'는 네가 식당의 실제 분위기, 장단점, "
+        "사용자 요청과의 적합도를 정확히 판단하기 위한 **내부 참고 자료**다. "
+        "최종 추천 답변에는 **리뷰 원문을 따옴표(\"\")로 직접 인용하거나 문장을 그대로 옮겨 적지 마라.** "
+        "대신 리뷰와 속성 요약에서 파악한 핵심 장점만 네 말로 자연스럽게 풀어서 추천 이유를 작성하라. "
+        "또한 참고용 리뷰에 불만·불편 내용이 섞여 있다면 그 식당은 추천에서 제외하라.\n"
     ) if quotes else ""
 
     card_rule = (
-        "- **방문객 통계 활용:** '방문객 통계'가 있는 식당은 연령대·방문 패턴 등 요청 상황과 어울릴 때 추천 근거로 자연스럽게 녹여라.\n"
+        "- **방문객 통계 활용:** '방문객 통계'가 있는 경우, 요청 상황과 어울릴 때만 추천 이유에 자연스럽게 반영하라.\n"
     ) if any(card_notes.values()) else ""
 
     match_rule = (
@@ -193,8 +197,10 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         "조건에 맞는 곳이 3곳 미만이면 맞는 곳만 추천하고, 0곳이면 억지로 고르지 말고 "
         "'요청하신 조건에 맞는 식당을 찾지 못했어요'라고 답한 뒤 조건 완화를 안내하라.\n"
         if _has_condition(user_input) else
-        "- **분위기 기반 추천:** 지역이나 메뉴 지정 없이 기분·상황만 묘사된 요청이다. "
-        "거절하지 말고 현재 기분과 상황에 가장 잘 어울리는 분위기의 식당 3곳을 반드시 선정하라.\n"
+        "- **기분·상황 기반 추천 (거절 절대 금지):** 지역이나 메뉴 지정 없이 기분·상황만 묘사된 요청이다. "
+        "후보에 '혼밥', '이별' 같은 단어가 직접 없더라도 **절대 추천을 거절하거나 비우지 마라.** "
+        "속성 요약과 참고용 리뷰를 종합해 분위기가 차분하거나 아늑한 곳, 혼자 머물러도 부담 없는 곳, "
+        "기분 전환하기 좋은 곳을 유연하게 해석해 **반드시 3곳**을 선정하고 공감하는 어조로 추천하라.\n"
     )
 
     history = _history()
@@ -204,7 +210,7 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         if conversation_history.strip() else ""
     )
 
-    # 3. 구조화된 프롬프트
+    # 3. 구조화된 프롬프트 (LLM 에는 원본 user_input 전달)
     messages = (
         f"{history_block}"
         "<role>\n"
@@ -212,21 +218,21 @@ def recommend_restaurant_from_subset(user_input, top_15_restaurants, card_notes=
         "</role>\n\n"
         "<rules>\n"
         "1. **후보 한정:** 반드시 <candidates> 목록 안에 있는 식당 중에서만 최대 3곳을 중복 없이 골라라.\n"
-        "2. **품질 필터링:** 요약 정보에서 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 사용자가 명시적으로 원하지 않는 한 무조건 제외하라.\n"
-        "3. **조건 우선순위:** <user_request>에 자연어 상황과 부가 조건(요일·시간대·인원 등)이 함께 들어올 때 둘이 충돌하면, 사용자가 직접 서술한 자연어 상황을 최우선으로 따르라. (예: '부모님이랑'이라고 적혀 있으면 '혼밥 추천' 근거는 배제)\n"
+        "2. **품질 필터링:** 속성 요약에서 종합 평가가 '불만족'·'실망'이거나 위생이 '불결', 서비스가 '최악'인 곳은 사용자가 명시적으로 원하지 않는 한 무조건 제외하라.\n"
+        "3. **조건 우선순위:** <user_request>에 자연어 상황과 부가 조건(요일·시간대·인원 등)이 함께 들어올 때 둘이 충돌하면, 사용자가 직접 서술한 자연어 상황을 최우선으로 따르라.\n"
         f"{match_rule}"
         f"{quote_rule}"
         f"{card_rule}"
-        "4. **출력 금지 사항:** 응답 첫머리에 '질문:', '응답:' 같은 말머리를 절대 붙이지 마라.\n"
+        "4. **출력 금지 사항:** 응답 첫머리에 '질문:', '응답:' 같은 말머리를 붙이지 말고, 리뷰 원문 직접 인용(따옴표 사용)을 절대 하지 마라.\n"
         "</rules>\n\n"
         f"<candidates>\n{all_descriptions}\n</candidates>\n\n"
         f"<user_request>\n{user_input}\n</user_request>\n\n"
         "<output_instructions>\n"
-        "먼저 <screening> 태그 안에 후보별 탈락 사유(불만족/불결, 조건 불일치, 부정 리뷰)와 최종 선정 3곳의 근거를 3~4줄로 짧게 점검한 뒤, "
+        "먼저 <screening> 태그 안에 후보별 탈락 사유(품질 불량, 부정 리뷰, 조건 불일치)와 최종 선정 3곳의 판단 근거를 3~4줄로 짧게 점검한 뒤, "
         "</screening>을 닫고 사용자에게 보여줄 최종 추천 답변만 작성하라.\n\n"
-        "최종 추천은 각 식당마다 아래 형식을 따라 깔끔하게 작성하라:\n"
+        "최종 추천은 리뷰 직접 인용 없이 아래 형식으로 깔끔하게 작성하라:\n"
         "**1. 식당이름** (영업시간)\n"
-        "- 추천 이유 및 리뷰 근거\n"
+        "- 추천 이유 (속성 요약과 리뷰에서 파악된 분위기·특징을 자연스럽게 요약)\n"
         "</output_instructions>"
     )
 
